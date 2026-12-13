@@ -114,8 +114,7 @@ function renderAll() {
   const d = state.dashboard;
   if (!d) return;
 
-  // Demo banner & alert badge
-  document.getElementById("demo-banner").classList.toggle("hidden", !d.settings.is_demo);
+  // Storage & alert badge
   const storageBadge = document.getElementById("storage-mode-badge");
   if (storageBadge) {
     storageBadge.textContent = state.useLocalEngine ? "☁️ Browser-Speicher" : "🖥️ Lokaler Server";
@@ -1618,7 +1617,6 @@ function initEvents() {
     toast("Alle Daten geleert — du kannst jetzt dein eigenes Setup aufbauen.");
     await loadDashboard();
   };
-  document.getElementById("btn-clear-demo").onclick = clearAll;
   document.getElementById("btn-clear-all").onclick = clearAll;
   document.getElementById("btn-reset-demo").onclick = async () => {
     await api("/api/demo/reset", { method: "POST", body: "{}" });
