@@ -114,11 +114,7 @@ function renderAll() {
   const d = state.dashboard;
   if (!d) return;
 
-  // Storage & alert badge
-  const storageBadge = document.getElementById("storage-mode-badge");
-  if (storageBadge) {
-    storageBadge.textContent = state.useLocalEngine ? "☁️ Browser-Speicher" : "🖥️ Lokaler Server";
-  }
+  // Alert badge
   const alertBadge = document.getElementById("alert-count");
   alertBadge.textContent = String(d.unread_alerts || 0);
   alertBadge.classList.toggle("hidden", !d.unread_alerts);
@@ -165,29 +161,29 @@ function renderKpis(d) {
 
   const kpis = [
     {
-      label: "Freies Budget (über Puffer)",
+      label: "Freies Budget",
       value: eur(b.spendable_now),
-      sub: `Cash ${eur(b.current_budget)} minus ${eur(b.safety_buffer)} Puffer`,
+      sub: `Cash ${eur(b.current_budget)} · Puffer ${eur(b.safety_buffer)}`,
       accent: "var(--green)",
     },
     {
       label: "Verkaufs-Pipeline",
       value: eur(b.pipeline_total),
-      sub: `Inseriert ${eur(b.pipeline_listed_net)} · Geplant ${eur(b.pipeline_planned_net)} (Ankauf: ${eur(b.instant_tradein_total)})`,
+      sub: `Inseriert ${eur(b.pipeline_listed_net)} · Geplant ${eur(b.pipeline_planned_net)}`,
       accent: "var(--cyan)",
     },
     {
-      label: "Nächster Kauf-Zeitpunkt",
+      label: "Nächster Kauf",
       value: nextMilestoneVal,
       sub: nextMilestoneSub,
       accent: "var(--amber)",
     },
     {
-      label: "Bester Markt-Treffer",
-      value: topListing ? `Score ${topListing.deal_score}/100` : "–",
+      label: "Top-Treffer",
+      value: topListing ? `${topListing.deal_score}/100` : "–",
       sub: topListing
         ? `${esc(topListing.title.slice(0, 38))}… (${eur(topListing.total_price)})`
-        : "Noch keine aktiven Angebote",
+        : "Keine Angebote",
       accent: "var(--indigo)",
     },
   ];
@@ -314,21 +310,16 @@ function renderSeasonal(s) {
   };
   document.getElementById("seasonal-card").innerHTML = `
     <div class="card-header">
-      <div>
-        <h2>🗓️ Saison-Timing (${esc(s.current_month)})</h2>
-        <p class="muted">Typische Gebrauchtmarkt-Nachfrage im DACH-Raum.</p>
-      </div>
+      <h2>Saison-Timing (${esc(s.current_month)})</h2>
     </div>
-    <div class="meta-grid" style="border-top:none; padding-top:0;">
-      <div class="meta-cell">
-        <label>Kaufen jetzt</label>
+    <div class="meta-grid">
+      <div class="meta-cell" title="${esc(s.buy_note || "")}">
+        <label>Kaufen</label>
         <span class="badge ${ratingBadge(s.buy_rating)}">${esc(s.buy_rating)}</span>
-        <p class="muted" style="margin-top:6px;">${esc(s.buy_note)}</p>
       </div>
-      <div class="meta-cell">
-        <label>Verkaufen jetzt</label>
+      <div class="meta-cell" title="${esc(s.sell_note || "")}">
+        <label>Verkaufen</label>
         <span class="badge ${ratingBadge(s.sell_rating)}">${esc(s.sell_rating)}</span>
-        <p class="muted" style="margin-top:6px;">${esc(s.sell_note)}</p>
       </div>
     </div>
     <div class="seasonal-upcoming">
@@ -388,17 +379,19 @@ function renderWishlist(wishlist) {
   el.innerHTML = wishlist
     .map((w) => {
       const linkedHtml = w.linked_items_summary.length
-        ? w.linked_items_summary.map((i) => `${esc(i.name)} (~${eur(i.expected_net)})`).join(", ")
-        : "Keine Gegenfinanzierung verknüpft";
+        ? `<p class="muted" style="margin-top:6px;">Gegenfinanzierung: ${w.linked_items_summary
+            .map((i) => `${esc(i.name)} (~${eur(i.expected_net)})`)
+            .join(", ")}</p>`
+        : "";
 
       const unlockHtml =
         !w.affordable_now && w.unlock_subset.length
-          ? `<span class="badge badge-cyan">⚡ Sofort freischaltbar durch: ${w.unlock_subset
+          ? `<span class="badge badge-cyan">Sofort mit: ${w.unlock_subset
               .map((u) => `${esc(u.name)} (${eur(u.expected_net)})`)
               .join(" + ")}</span>`
           : w.affordable_now
-          ? `<span class="badge badge-green">✅ Budget heute ausreichend!</span>`
-          : `<span class="badge badge-muted">Benötigt zusätzliche Sparrate</span>`;
+          ? `<span class="badge badge-green">Sofort kaufbar</span>`
+          : "";
 
       return `
       <div class="item-card">
@@ -410,7 +403,7 @@ function renderWishlist(wishlist) {
               <span class="badge badge-muted">${esc(w.category)}</span>
               ${w.savings_vs_new_pct ? `<span class="badge badge-green">-${w.savings_vs_new_pct}% vs. Neu</span>` : ""}
             </div>
-            <p class="muted" style="margin-top:4px;">Gegenfinanzierung: ${linkedHtml}</p>
+            ${linkedHtml}
           </div>
           <div class="btn-group">
             <button class="btn btn-small btn-secondary" onclick="openMarkPurchasedModal(${w.id})">✓ Gekauft</button>
@@ -420,38 +413,37 @@ function renderWishlist(wishlist) {
         </div>
         <div class="meta-grid">
           <div class="meta-cell">
-            <label>Zielpreis (Gebraucht)</label>
+            <label>Zielpreis</label>
             <strong>${eur(w.target_price)}</strong>
             <div class="muted">
-              Markt Ø ${eur(w.market_avg_price)} · ${esc(w.market_avg_source || "")}
-              <a href="#" onclick="event.preventDefault();openEbaySoldModal('wishlist', ${w.id})" style="color:var(--cyan);margin-left:4px;">eBay-Basis</a>
+              Markt Ø ${eur(w.market_avg_price)} · <a href="#" onclick="event.preventDefault();openEbaySoldModal('wishlist', ${w.id})" style="color:var(--cyan);">eBay-Basis</a>
             </div>
           </div>
           <div class="meta-cell">
-            <label>Aufpreis (nach verkn. Verkauf)</label>
+            <label>Aufpreis</label>
             <strong style="color:var(--cyan)">${eur(w.net_upgrade_cost)}</strong>
-            <div class="muted">Erlös verknüpft: ${eur(w.linked_net)}</div>
+            ${w.linked_net > 0 ? `<div class="muted">Verkäufe: ${eur(w.linked_net)}</div>` : ""}
           </div>
           <div class="meta-cell">
-            <label>Ohne Verkäufe (nur Sparrate)</label>
+            <label>Nur Sparrate</label>
             <strong>${w.gap_cash_only <= 0 ? "Sofort" : w.months_cash_only !== null ? `ca. ${w.months_cash_only} Mon.` : "Offen"}</strong>
-            <div class="muted">Fehlend heute: ${eur(w.gap_cash_only)}</div>
+            <div class="muted">Fehlend: ${eur(w.gap_cash_only)}</div>
           </div>
           <div class="meta-cell">
-            <label>Mit verknüpftem Verkauf (einzeln)</label>
+            <label>Mit Verkauf</label>
             <strong>${esc(w.standalone_date)}</strong>
-            <div class="muted">${esc(w.standalone_status)}</div>
           </div>
           <div class="meta-cell">
-            <label>In Prio-Reihenfolge (kumulativ)</label>
+            <label>In Reihenfolge</label>
             <strong style="color:var(--amber)">${esc(w.sequential_date)}</strong>
             <div class="muted">Kumuliert: ${eur(w.sequential_cumulative_cost)}</div>
           </div>
         </div>
-        <div class="item-footer">
-          <div>${unlockHtml}</div>
-          <div class="muted">${esc(w.notes)}</div>
-        </div>
+        ${
+          unlockHtml || w.notes
+            ? `<div class="item-footer"><div>${unlockHtml}</div><div class="muted">${esc(w.notes)}</div></div>`
+            : ""
+        }
       </div>`;
     })
     .join("");
@@ -497,7 +489,6 @@ function renderInventory(inventory, budget) {
               ${item.is_legacy_model ? `<span class="badge badge-danger">Auslaufmodell</span>` : ""}
               ${item.status !== "verkauft" && item.status !== "behalten" ? recBadge : ""}
             </div>
-            <p class="muted" style="margin-top:5px;">${esc(item.action_tip)}</p>
           </div>
           <div class="btn-group">
             ${
@@ -516,42 +507,38 @@ function renderInventory(inventory, budget) {
         </div>
         <div class="meta-grid">
           <div class="meta-cell">
-            <label>Durchschnitts-Verkaufspreis</label>
+            <label>Privatverkauf Ø</label>
             <strong>${eur(item.private_net)}</strong>
             <div class="muted">
-              ${esc(item.private_source || "Direktpreis")}
-              <a href="#" onclick="event.preventDefault();openEbaySoldModal('inventory', ${item.id})" style="color:var(--cyan);margin-left:4px;">eBay-Basis</a>
+              <a href="#" onclick="event.preventDefault();openEbaySoldModal('inventory', ${item.id})" style="color:var(--cyan);">eBay-Basis</a>
             </div>
           </div>
           <div class="meta-cell">
-            <label>Händler-Ankauf (Bester für Zustand)</label>
+            <label>Händler-Ankauf</label>
             <strong>${eur(item.tradein_net)}</strong>
-            <div class="muted">${esc(item.tradein_source || "")} · Diff: ${item.diff_eur >= 0 ? "+" : ""}${eur(item.diff_eur)} (${item.diff_pct}%)</div>
+            <div class="muted">${esc(item.tradein_source || "")} · Diff ${item.diff_eur >= 0 ? "+" : ""}${eur(item.diff_eur)}</div>
           </div>
           <div class="meta-cell">
-            <label>Geplanter Kanal &amp; Dauer</label>
+            <label>Kanal &amp; Dauer</label>
             <strong>${esc(item.selling_channel)}</strong>
-            <div class="muted">ca. ${item.effective_days_to_sell} Tage</div>
+            <div class="muted">~${item.effective_days_to_sell} Tage</div>
           </div>
           <div class="meta-cell">
-            <label>Wertverlust-Druck</label>
+            <label>Wertverlust</label>
             <strong>~${eur(item.monthly_loss_eur)} / Mon.</strong>
             <div class="muted">Nutzung: ${esc(item.usage_frequency)}</div>
           </div>
         </div>
         <div class="item-footer">
-          <div>
-            <span class="muted">${esc(item.channel_reason)}</span>
-            <div class="platform-links" style="margin-top:6px;">
-              ${(item.tradein_links || [])
-                .map((tl) => {
-                  const est = item.tradein_portals ? item.tradein_portals[tl.portal] : null;
-                  return `<a class="platform-link" href="${esc(tl.url)}" target="_blank" rel="noopener">${esc(tl.label)}${est ? ` (~${eur(est)})` : ""}</a>`;
-                })
-                .join("")}
-            </div>
+          <div class="platform-links">
+            ${(item.tradein_links || [])
+              .map((tl) => {
+                const est = item.tradein_portals ? item.tradein_portals[tl.portal] : null;
+                return `<a class="platform-link" href="${esc(tl.url)}" target="_blank" rel="noopener">${esc(tl.label)}${est ? ` (~${eur(est)})` : ""}</a>`;
+              })
+              .join("")}
           </div>
-          <span class="muted">${esc(item.notes)}</span>
+          ${item.notes ? `<span class="muted">${esc(item.notes)}</span>` : ""}
         </div>
       </div>`;
     })
@@ -580,10 +567,10 @@ function renderWatches(watches) {
           <span class="badge ${statusCls}">${esc(w.last_status || "neu")}</span>
         </div>
         <div class="muted">
-          Preis-Korridor: ${eur(w.min_price)} – ${w.max_price ? eur(w.max_price) : "offen"}
-          ${w.feed_url ? ` · <span style="color:var(--cyan)">Auto-Feed aktiv</span>` : ""}
+          ${eur(w.min_price)} – ${w.max_price ? eur(w.max_price) : "offen"}
+          ${w.feed_url ? ` · <span style="color:var(--cyan)">Auto-Feed</span>` : ""}
         </div>
-        <div class="muted">${esc(w.last_message || "")}</div>
+        ${w.feed_url && w.last_message ? `<div class="muted">${esc(w.last_message)}</div>` : ""}
         <div class="platform-links">
           ${(w.platform_links || [])
             .map((pl) => `<a class="platform-link" href="${esc(pl.url)}" target="_blank" rel="noopener">${esc(pl.label)} ↗</a>`)
@@ -726,32 +713,29 @@ function renderListings(listings) {
         </div>
         <div class="meta-grid">
           <div class="meta-cell">
-            <label>Gesamtpreis (inkl. Versand)</label>
+            <label>Gesamtpreis</label>
             <strong>${eur(l.total_price)}</strong>
-            <div class="muted">${l.shipping > 0 ? `${eur(l.price)} + ${eur(l.shipping)} Versand` : "Inkl./Ohne Versand"}</div>
+            ${l.shipping > 0 ? `<div class="muted">${eur(l.price)} + ${eur(l.shipping)}</div>` : ""}
           </div>
           <div class="meta-cell">
-            <label>Risiko-bereinigt (inkl. Garantie-Faktor)</label>
+            <label>Risiko-bereinigt</label>
             <strong>${eur(l.risk_adjusted_price)}</strong>
-            <div class="muted">${l.seller_type === "Privat" ? "Privat ohne Gewährleistung" : "Inkl. Händler-Garantie"}</div>
+            <div class="muted">${l.seller_type === "Privat" ? "Privat" : "Händler-Garantie"}</div>
           </div>
           <div class="meta-cell">
-            <label>vs. Zielpreis &amp; Markt Ø</label>
+            <label>vs. Zielpreis</label>
             <strong style="color:${l.diff_vs_target <= 0 ? "var(--green)" : "var(--amber)"}">
               ${l.diff_vs_target > 0 ? "+" : ""}${eur(l.diff_vs_target)}
             </strong>
-            <div class="muted">${l.diff_vs_market_pct > 0 ? "+" : ""}${l.diff_vs_market_pct}% vs. Markt Ø (${eur(l.market_avg_price)})</div>
+            <div class="muted">${l.diff_vs_market_pct > 0 ? "+" : ""}${l.diff_vs_market_pct}% vs. Ø</div>
           </div>
           <div class="meta-cell">
             <label>Liquidität</label>
-            <strong>${l.affordable_cash ? "Cash reicht" : l.affordable_with_linked ? "Mit verkn. Verkauf" : "Knapp"}</strong>
-            <div class="muted">Entdeckt: ${fmtDate(l.first_seen_at)}</div>
+            <strong>${l.affordable_cash ? "Cash reicht" : l.affordable_with_linked ? "Mit Verkauf" : "Knapp"}</strong>
+            <div class="muted">${fmtDate(l.first_seen_at)}</div>
           </div>
         </div>
-        <div class="item-footer">
-          <span><strong>Analyse:</strong> ${esc(l.verdict_reason)}</span>
-          <span class="muted">${esc(l.notes)}</span>
-        </div>
+        ${l.notes ? `<div class="item-footer"><span class="muted">${esc(l.notes)}</span></div>` : ""}
       </div>`;
     })
     .join("");

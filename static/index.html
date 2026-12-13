@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GearRadar — Kamera-Gear Kauf- & Verkaufs-Entscheider</title>
+  <title>GearRadar</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -12,14 +12,10 @@
     <header class="topbar">
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">◉</div>
-        <div>
-          <h1>GearRadar</h1>
-          <span class="subtitle">Kamera-Gear Entscheidungs-, Timeline- &amp; Gebrauchtmarkt-Monitor</span>
-        </div>
+        <h1>GearRadar</h1>
       </div>
 
       <div class="topbar-actions">
-        <span class="badge badge-muted" id="storage-mode-badge">Speicher: prüfe…</span>
         <button class="btn btn-ghost" id="btn-alerts" title="Benachrichtigungen">
           🔔 Alarme <span class="badge badge-danger hidden" id="alert-count">0</span>
         </button>
@@ -29,39 +25,35 @@
 
     <!-- Navigation Tabs -->
     <nav class="nav-tabs" role="tablist">
-      <button class="tab-btn active" data-tab="dashboard">📊 Übersicht &amp; Analyse</button>
-      <button class="tab-btn" data-tab="wishlist">🎯 Wunschliste &amp; Timeline</button>
-      <button class="tab-btn" data-tab="inventory">📦 Mein Bestand (Verkauf)</button>
-      <button class="tab-btn" data-tab="monitor">📡 Markt-Monitor &amp; Preise</button>
-      <button class="tab-btn" data-tab="settings">⚙️ Budget &amp; Regeln</button>
+      <button class="tab-btn active" data-tab="dashboard">Übersicht</button>
+      <button class="tab-btn" data-tab="wishlist">Wunschliste</button>
+      <button class="tab-btn" data-tab="inventory">Bestand</button>
+      <button class="tab-btn" data-tab="monitor">Markt-Monitor</button>
+      <button class="tab-btn" data-tab="settings">Einstellungen</button>
     </nav>
 
-    <!-- TAB 1: DASHBOARD & ANALYSE -->
+    <!-- TAB 1: ÜBERSICHT -->
     <main class="tab-content active" id="tab-dashboard">
-      <!-- KPI Row -->
       <section class="kpi-grid" id="kpi-grid"></section>
 
       <!-- What-if Simulator -->
       <section class="card sim-card">
         <div class="card-header">
-          <div>
-            <h2>🎛️ Was-wäre-wenn Simulator</h2>
-            <p class="muted">Teste in Echtzeit, wie Sparrate, Preisnachlässe oder Sofort-Ankauf deine Kaufzeitpunkte verschieben.</p>
-          </div>
-          <button class="btn btn-small btn-ghost" id="btn-reset-sim">Simulator zurücksetzen</button>
+          <h2>Was-wäre-wenn Simulator</h2>
+          <button class="btn btn-small btn-ghost" id="btn-reset-sim">Zurücksetzen</button>
         </div>
         <div class="sim-controls">
           <label class="sim-field">
-            <span>Monatliche Sparrate: <strong id="sim-savings-val">250 €</strong></span>
-            <input type="range" id="sim-savings" min="0" max="1500" step="25" value="250" />
+            <span>Sparrate / Monat: <strong id="sim-savings-val">100 €</strong></span>
+            <input type="range" id="sim-savings" min="0" max="1500" step="25" value="100" />
           </label>
           <label class="sim-field">
-            <span>Privatverkauf-Abweichung: <strong id="sim-discount-val">0 %</strong></span>
+            <span>Privatpreis-Abweichung: <strong id="sim-discount-val">0 %</strong></span>
             <input type="range" id="sim-discount" min="-25" max="15" step="5" value="0" />
           </label>
           <label class="sim-toggle">
             <input type="checkbox" id="sim-tradein" />
-            <span>⚡ Alle Verkäufe via Sofort-Ankauf (Cash in ~4 Tagen)</span>
+            <span>Sofort-Ankauf simulieren</span>
           </label>
         </div>
       </section>
@@ -70,25 +62,19 @@
       <div class="two-col-grid">
         <section class="card">
           <div class="card-header">
-            <div>
-              <h2>📈 12-Monats-Cashflow &amp; Kaufzeitpunkte</h2>
-              <p class="muted">Ab wann kreuzt dein verfügbares Kapital (inkl. geplanter Verkäufe) die Wunschliste?</p>
-            </div>
+            <h2>12-Monats-Cashflow</h2>
           </div>
           <div class="chart-legend">
-            <span><i class="dot dot-cyan"></i> Mit Verkaufs-Pipeline</span>
-            <span><i class="dot dot-muted"></i> Nur Cash + Sparrate</span>
-            <span><i class="dot dot-amber"></i> Wunsch-Schwellen (kumulativ)</span>
+            <span><i class="dot dot-cyan"></i> Mit Verkäufen</span>
+            <span><i class="dot dot-muted"></i> Nur Sparrate</span>
+            <span><i class="dot dot-amber"></i> Wunsch-Ziele</span>
           </div>
           <div id="cashflow-chart" class="svg-chart-wrap"></div>
         </section>
 
         <section class="card">
           <div class="card-header">
-            <div>
-              <h2>🧠 Entscheidungs-Plan: Was macht jetzt Sinn?</h2>
-              <p class="muted">Automatisch priorisiert nach Kauf-Score, Liquidität, Wertverlust &amp; Saison.</p>
-            </div>
+            <h2>Nächste Schritte</h2>
           </div>
           <div id="action-list" class="action-list"></div>
         </section>
@@ -99,36 +85,27 @@
         <section class="card" id="seasonal-card"></section>
         <section class="card">
           <div class="card-header">
-            <div>
-              <h2>🔥 Top bewertete Markt-Angebote</h2>
-              <p class="muted">Risiko-bereinigt inkl. Händler-Gewährleistung vs. Privatkauf.</p>
-            </div>
-            <button class="btn btn-small btn-ghost" onclick="switchTab('monitor')">Alle ansehen →</button>
+            <h2>Top-Angebote</h2>
+            <button class="btn btn-small btn-ghost" onclick="switchTab('monitor')">Alle →</button>
           </div>
           <div id="top-deals-preview"></div>
         </section>
       </div>
     </main>
 
-    <!-- TAB 2: WUNSCHLISTE & TIMELINE -->
+    <!-- TAB 2: WUNSCHLISTE -->
     <main class="tab-content" id="tab-wishlist">
       <div class="section-toolbar">
-        <div>
-          <h2>🎯 Wunschliste &amp; Kauf-Zeitstrahl</h2>
-          <p class="muted">Priorisierte Reihenfolge, Gegenfinanzierung durch deinen Bestand und exakte Freischalt-Kombinationen.</p>
-        </div>
+        <h2>Wunschliste &amp; Kauf-Zeitpunkte</h2>
         <button class="btn btn-primary" id="btn-add-wishlist-2">+ Neues Wunsch-Gear</button>
       </div>
       <div id="wishlist-container" class="stack-list"></div>
     </main>
 
-    <!-- TAB 3: BESTAND & VERKAUF -->
+    <!-- TAB 3: BESTAND -->
     <main class="tab-content" id="tab-inventory">
       <div class="section-toolbar">
-        <div>
-          <h2>📦 Mein Bestand &amp; Verkaufs-Strategie</h2>
-          <p class="muted">Vergleich zwischen Privatverkauf und Sofort-Ankauf (MPB/Calumet/Rebuy) inkl. Wertverlust-Analyse.</p>
-        </div>
+        <h2>Mein Bestand</h2>
         <button class="btn btn-primary" id="btn-add-inventory-2">+ Gear zum Bestand</button>
       </div>
       <div id="inventory-summary-bar" class="summary-strip"></div>
@@ -138,10 +115,7 @@
     <!-- TAB 4: MARKT-MONITOR -->
     <main class="tab-content" id="tab-monitor">
       <div class="section-toolbar">
-        <div>
-          <h2>📡 Gebrauchtmarkt-Monitor &amp; Preis-Radar</h2>
-          <p class="muted">Suchprofile verwalten, Feeds prüfen, 1-Klick-Plattformsuchen öffnen und Inserate blitzschnell bewerten.</p>
-        </div>
+        <h2>Markt-Monitor</h2>
         <div class="btn-group">
           <button class="btn btn-secondary" id="btn-check-all-watches">🔄 Feeds prüfen</button>
           <button class="btn btn-secondary" id="btn-add-watch">+ Suchprofil</button>
@@ -152,21 +126,18 @@
       <!-- Quick Paste Parser -->
       <section class="card quick-paste-card">
         <div class="card-header">
-          <div>
-            <h3>⚡ Quick-Import: Inseratstext oder URL einfügen</h3>
-            <p class="muted">Kopiere Text/Titel/Preis aus Kleinanzeigen, eBay, MPB oder DSLR-Forum — Preis, Versand, Zustand und Auslösungen werden automatisch erkannt.</p>
-          </div>
+          <h3>Quick-Import</h3>
         </div>
         <div class="quick-paste-row">
-          <textarea id="quick-paste-input" rows="2" placeholder="z.B.: Sony Alpha 7 IV Body, 8.500 Auslösungen, Zustand Wie neu, 1.540 € + 6,99 € Versand https://www.kleinanzeigen.de/..."></textarea>
-          <button class="btn btn-primary" id="btn-quick-parse">Auslesen &amp; Übernehmen</button>
+          <textarea id="quick-paste-input" rows="2" placeholder="Inseratstext oder URL einfügen (Preis, Versand, Zustand & Auslösungen werden erkannt)..."></textarea>
+          <button class="btn btn-primary" id="btn-quick-parse">Übernehmen</button>
         </div>
       </section>
 
       <!-- Active Watches -->
       <section class="card">
         <div class="card-header">
-          <h3>🔍 Aktive Suchprofile &amp; 1-Klick-Marktlinks</h3>
+          <h3>Suchprofile</h3>
         </div>
         <div id="watches-container" class="watches-grid"></div>
       </section>
@@ -174,74 +145,62 @@
       <!-- Price History Chart -->
       <section class="card">
         <div class="card-header">
-          <div>
-            <h3>📉 Preisverlauf &amp; Zielpreis-Band</h3>
-            <p class="muted">Beobachtete Preise im Zeitverlauf je Wunsch-Gear.</p>
-          </div>
+          <h3>Preisverlauf</h3>
           <select id="price-chart-wish-select" class="select-compact"></select>
         </div>
         <div id="price-history-chart" class="svg-chart-wrap"></div>
       </section>
 
-      <!-- Listings Evaluation Table/Cards -->
+      <!-- Listings Evaluation -->
       <section class="card">
         <div class="card-header">
-          <div>
-            <h3>🏷️ Erfasste Angebote &amp; Kaufentscheidung</h3>
-            <p class="muted">Sortiert nach Deal-Score. Privatpreise werden automatisch um den Gewährleistungs-Risikoabschlag bereinigt.</p>
-          </div>
+          <h3>Erfasste Angebote</h3>
           <select id="listings-filter-status" class="select-compact">
-            <option value="active">Nur aktive Angebote</option>
-            <option value="all">Alle (inkl. verworfen/gekauft)</option>
+            <option value="active">Aktive Angebote</option>
+            <option value="all">Alle Angebote</option>
           </select>
         </div>
         <div id="listings-container" class="stack-list"></div>
       </section>
     </main>
 
-    <!-- TAB 5: BUDGET & EINSTELLUNGEN -->
+    <!-- TAB 5: EINSTELLUNGEN -->
     <main class="tab-content" id="tab-settings">
       <div class="two-col-grid">
         <section class="card">
           <div class="card-header">
-            <div>
-              <h2>💰 Budget, Sparrate &amp; Bewertungsregeln</h2>
-              <p class="muted">Diese Parameter steuern alle Kaufzeitpunkte, Verkaufserlöse und Deal-Scores.</p>
-            </div>
+            <h2>Budget &amp; Regeln</h2>
           </div>
           <form id="settings-form" class="form-grid">
             <label>
-              <span>Aktuelles Gear-Budget / Cash (€)</span>
+              <span>Aktuelles Budget (€)</span>
               <input type="number" step="10" name="current_budget" required />
             </label>
             <label>
-              <span>Monatliche Sparrate für Gear (€)</span>
+              <span>Sparrate / Monat (€)</span>
               <input type="number" step="10" name="monthly_savings" required />
             </label>
             <label>
-              <span>Eiserner Sicherheits-Puffer (€)</span>
+              <span>Sicherheits-Puffer (€)</span>
               <input type="number" step="10" name="safety_buffer" required />
             </label>
             <label>
-              <span>Gewährleistungs-Risikoaufschlag Privat vs. Händler (%)</span>
+              <span>Garantie-Risikoaufschlag Privat (%)</span>
               <input type="number" step="1" min="0" max="30" name="warranty_risk_premium_pct" required />
             </label>
             <label>
-              <span>Feed-Überwachungsintervall (Minuten)</span>
+              <span>Feed-Intervall (Min.)</span>
               <input type="number" step="5" min="5" max="1440" name="monitor_interval_min" required />
             </label>
             <div class="form-actions full-width">
-              <button type="submit" class="btn btn-primary">Einstellungen speichern</button>
+              <button type="submit" class="btn btn-primary">Speichern</button>
             </div>
           </form>
         </section>
 
         <section class="card">
           <div class="card-header">
-            <div>
-              <h2>💾 Datenverwaltung &amp; Export</h2>
-              <p class="muted">Dein Basis-Speicherstand ist fest in der App integriert. Alle Änderungen bleiben dauerhaft im Browser (<code>localStorage</code>) bzw. lokal in SQLite gespeichert.</p>
-            </div>
+            <h2>Daten &amp; Backup</h2>
           </div>
           <div class="stack-actions">
             <button class="btn btn-secondary" id="btn-export-json">⬇️ Backup als JSON herunterladen</button>
@@ -250,15 +209,7 @@
             <button class="btn btn-secondary" id="btn-sync-github-pages">🔗 Backup auf GitHub Pages öffnen</button>
             <input type="file" id="import-json-file" accept=".json,application/json" class="hidden" />
             <button class="btn btn-secondary" id="btn-reset-demo">🔄 Integrierten Speicherstand laden</button>
-            <button class="btn btn-danger" id="btn-clear-all">🗑️ Alle Daten löschen (Leer starten)</button>
-          </div>
-          <div class="info-box">
-            <h4>Wie bewertet GearRadar Entscheidungen?</h4>
-            <ul>
-              <li><strong>Kauf-Timing:</strong> Vergleicht freies Cash (Budget minus Puffer), verknüpfte Bestandsverkäufe und monatliche Sparrate.</li>
-              <li><strong>Privat vs. Ankauf:</strong> Empfiehlt Sofort-Ankauf, wenn der Privat-Mehrerlös unter 35 € oder unter 8 % liegt.</li>
-              <li><strong>Privat vs. Händler-Kauf:</strong> Rechnet auf Privatkäufe ohne Garantie deinen Risikoaufschlag auf, damit du MPB/Calumet mit 12 Monaten Gewährleistung fair vergleichen kannst.</li>
-            </ul>
+            <button class="btn btn-danger" id="btn-clear-all">🗑️ Alle Daten löschen</button>
           </div>
         </section>
       </div>
