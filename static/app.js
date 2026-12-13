@@ -235,14 +235,14 @@ function renderCashflowChart(cashflow) {
   for (let s = 0; s <= 4; s++) {
     const val = (yMax / 4) * s;
     const y = yAt(val);
-    gridHtml += `<line x1="${pad.left}" y1="${y}" x2="${w - pad.right}" y2="${y}" stroke="#252d3d" stroke-dasharray="3 3" />`;
-    gridHtml += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" fill="#8b98b0" font-size="11">${Math.round(val)}€</text>`;
+    gridHtml += `<line x1="${pad.left}" y1="${y}" x2="${w - pad.right}" y2="${y}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3 3" />`;
+    gridHtml += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" fill="#a9b4c8" font-size="12">${Math.round(val)}€</text>`;
   }
 
   let xLabels = "";
   pts.forEach((p, i) => {
     if (i % 2 === 0 || i === pts.length - 1) {
-      xLabels += `<text x="${xAt(i)}" y="${h - 10}" text-anchor="middle" fill="#8b98b0" font-size="11">${esc(p.label)}</text>`;
+      xLabels += `<text x="${xAt(i)}" y="${h - 10}" text-anchor="middle" fill="#a9b4c8" font-size="12">${esc(p.label)}</text>`;
     }
   });
 
@@ -251,7 +251,7 @@ function renderCashflowChart(cashflow) {
     const y = yAt(m.cumulative_cost);
     milestoneLines += `
       <line x1="${pad.left}" y1="${y}" x2="${w - pad.right}" y2="${y}" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="5 4" opacity="0.8" />
-      <text x="${w - pad.right - 4}" y="${y - 4}" text-anchor="end" fill="#fbbf24" font-size="10.5" font-weight="600">
+      <text x="${w - pad.right - 4}" y="${y - 4}" text-anchor="end" fill="#fcd34d" font-size="12" font-weight="600">
         #${m.priority} ${esc(m.name.slice(0, 26))} (${Math.round(m.cumulative_cost)}€)
       </text>
     `;
@@ -583,7 +583,7 @@ function renderWatches(watches) {
           Preis-Korridor: ${eur(w.min_price)} – ${w.max_price ? eur(w.max_price) : "offen"}
           ${w.feed_url ? ` · <span style="color:var(--cyan)">Auto-Feed aktiv</span>` : ""}
         </div>
-        <div class="muted" style="font-size:12px;">${esc(w.last_message || "")}</div>
+        <div class="muted">${esc(w.last_message || "")}</div>
         <div class="platform-links">
           ${(w.platform_links || [])
             .map((pl) => `<a class="platform-link" href="${esc(pl.url)}" target="_blank" rel="noopener">${esc(pl.label)} ↗</a>`)
@@ -646,30 +646,30 @@ function renderPriceHistoryChart(wish, priceHistory, wishId) {
   for (let s = 0; s <= 3; s++) {
     const val = minP + (span / 3) * s;
     const y = yAt(val);
-    grid += `<line x1="${pad.left}" y1="${y}" x2="${w - pad.right}" y2="${y}" stroke="#252d3d" stroke-dasharray="3 3" />`;
-    grid += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" fill="#8b98b0" font-size="11">${Math.round(val)}€</text>`;
+    grid += `<line x1="${pad.left}" y1="${y}" x2="${w - pad.right}" y2="${y}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3 3" />`;
+    grid += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" fill="#a9b4c8" font-size="12">${Math.round(val)}€</text>`;
   }
 
   let refLines = "";
   if (wish && wish.target_price > 0) {
     const ty = yAt(wish.target_price);
     refLines += `<line x1="${pad.left}" y1="${ty}" x2="${w - pad.right}" y2="${ty}" stroke="#10b981" stroke-width="1.5" stroke-dasharray="5 4" />`;
-    refLines += `<text x="${w - pad.right}" y="${ty - 4}" text-anchor="end" fill="#34d399" font-size="11">Zielpreis: ${eur(wish.target_price)}</text>`;
+    refLines += `<text x="${w - pad.right}" y="${ty - 4}" text-anchor="end" fill="#6ee7b7" font-size="12">Zielpreis: ${eur(wish.target_price)}</text>`;
   }
   if (wish && wish.market_avg_price > 0) {
     const my = yAt(wish.market_avg_price);
     refLines += `<line x1="${pad.left}" y1="${my}" x2="${w - pad.right}" y2="${my}" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="2 3" />`;
-    refLines += `<text x="${pad.left + 6}" y="${my - 4}" fill="#fbbf24" font-size="11">Markt Ø: ${eur(wish.market_avg_price)}</text>`;
+    refLines += `<text x="${pad.left + 6}" y="${my - 4}" fill="#fcd34d" font-size="12">Markt Ø: ${eur(wish.market_avg_price)}</text>`;
   }
 
   const poly = points.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.price).toFixed(1)}`).join(" ");
   const dots = points
     .map(
       (p, i) => `
-      <circle cx="${xAt(i)}" cy="${yAt(p.price)}" r="4" fill="#22d3ee">
+      <circle cx="${xAt(i)}" cy="${yAt(p.price)}" r="4" fill="#38bdf8">
         <title>${fmtDate(p.recorded_at)} · ${esc(p.source)}: ${eur(p.price)}</title>
       </circle>
-      <text x="${xAt(i)}" y="${h - 10}" text-anchor="middle" fill="#8b98b0" font-size="10">${fmtDate(p.recorded_at).slice(0, 5)}</text>
+      <text x="${xAt(i)}" y="${h - 10}" text-anchor="middle" fill="#a9b4c8" font-size="11.5">${fmtDate(p.recorded_at).slice(0, 5)}</text>
     `
     )
     .join("");
@@ -1014,7 +1014,7 @@ function openWishlistModal(id = null) {
         <input type="number" step="1000" name="max_shutter_count" value="${existing?.max_shutter_count ?? ""}" />
       </label>
       <div class="full-width">
-        <span style="display:block;font-size:12px;color:var(--text-muted);margin-bottom:6px;">
+        <span style="display:block;font-size:13.5px;color:var(--text-muted);margin-bottom:8px;">
           Gegenfinanzierung durch Bestands-Verkauf (optional)
         </span>
         <div class="multi-check-list">
@@ -1372,7 +1372,7 @@ function openEbaySoldModal(targetType, targetId) {
       </div>
 
       <div>
-        <span style="display:block;font-size:12px;color:var(--text-muted);margin-bottom:6px;">
+        <span style="display:block;font-size:13.5px;color:var(--text-muted);margin-bottom:8px;">
           2. Auf der geöffneten eBay-Seite <code>Cmd+A</code> → <code>Cmd+C</code> drücken und hier einfügen:
         </span>
         <div class="quick-paste-row">
@@ -1382,23 +1382,23 @@ function openEbaySoldModal(targetType, targetId) {
       </div>
 
       <div>
-        <h4 style="margin:0 0 8px;font-size:13.5px;">Erfasste Verkäufe (Haken entfernen schließt Ausreißer aus)</h4>
-        <div class="action-list" style="max-height:230px;overflow-y:auto;">
+        <h4 style="margin:0 0 10px;font-size:15px;">Erfasste Verkäufe (Haken entfernen schließt Ausreißer aus)</h4>
+        <div class="action-list" style="max-height:240px;overflow-y:auto;">
           ${
             comps.length
               ? comps
                   .map(
                     (c) => `
-                  <div class="action-item" style="padding:8px 10px;${c.included ? "" : "opacity:0.5;"}">
+                  <div class="action-item" style="padding:10px 12px;${c.included ? "" : "opacity:0.5;"}">
                     <div class="action-item-top">
-                      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;">
+                      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;">
                         <input type="checkbox" ${c.included ? "checked" : ""} onchange="toggleSoldComp(${c.id}, this.checked, '${targetType}', ${targetId})" />
                         <strong>${eur(c.sold_price)}</strong>
                         <span>${esc(c.title)}</span>
                       </label>
                       <button class="btn btn-small btn-danger" onclick="deleteSoldComp(${c.id}, '${targetType}', ${targetId})">✕</button>
                     </div>
-                    <div class="muted" style="font-size:11.5px;padding-left:24px;">
+                    <div class="muted" style="font-size:13px;padding-left:26px;">
                       ${c.shipping > 0 ? `+ ${eur(c.shipping)} Versand · ` : ""}${esc(c.sold_date || "kürzlich")}
                     </div>
                   </div>`
