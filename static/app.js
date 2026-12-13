@@ -1644,19 +1644,120 @@ function initEvents() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const text = await file.text();
-      const data = JSON.parse(text);
-      await api("/api/import", { method: "POST", body: JSON.stringify(data) });
-      state.sim.monthly_savings = null;
-      toast("Backup erfolgreich importiert!");
-      await loadDashboard();
+      const data = JSON.parse(await file.text());
+      await importJsonPayload(data, "Backup erfolgreich importiert!");
     } catch (err) {
       toast(`Import fehlgeschlagen: ${err.message}`);
     } finally {
       e.target.value = "";
     }
   };
+  document.getElementById("btn-import-json-text").onclick = () => {
+    openModal(
+      "Backup als JSON-Text einfügen",
+      `
+      <form id="json-text-import-form" class="form-grid">
+        <p class="muted full-width">Füge dein exportiertes GearRadar-JSON ein. Vorhandene Daten werden damit ersetzt.</p>
+        <label class="full-width">
+          <span>JSON-Backup</span>
+          <textarea name="json_text" rows="10" required placeholder='{"settings": {...}, "inventory": [...], "wishlist": [...]}'></textarea>
+        </label>
+        <div class="modal-actions full-width">
+          <button type="button" class="btn btn-secondary" onclick="closeModal()">Abbrechen</button>
+          <button type="submit" class="btn btn-primary">Importieren</button>
+        </div>
+      </form>
+      `
+    );
+    document.getElementById("json-text-import-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        const raw = ev.target.json_text.value.trim();
+        const data = JSON.parse(raw);
+        closeModal();
+        await importJsonPayload(data, "Backup aus JSON-Text importiert!");
+      } catch (err) {
+        toast(`Import fehlgeschlagen: ${err.message}`);
+      }
+    };
+  };
+  document.getElementById("btn-sync-github-pages").onclick = async () => {
+    try {
+      const data = await api("/api/export");
+      const hashToken = encodeBackupHash(data);
+      const targetUrl = `https://tmoe555v2.github.io/gear-radar/#import=${hashToken}`;
+      const win = window.open(targetUrl, "_blank", "noopener");
+      if (!win && navigator.clipboard) {
+        await navigator.clipboard.writeText(targetUrl);
+        toast("Popup blockiert — Sync-Link in die Zwischenablage kopiert!");
+      } else {
+        toast("GitHub Pages mit aktuellem Backup geöffnet.");
+      }
+    } catch (err) {
+      toast(`Sync fehlgeschlagen: ${err.message}`);
+    }
+  };
+}
+
+function encodeBackupHash(data) {
+  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeBackupHash(token) {
+  const normalized = token.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = normalized.length % 4 === 0 ? "" : "=".repeat(4 - (normalized.length % 4));
+  const binary = atob(normalized + pad);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const parsed = JSON.parse(new TextDecoder().decode(bytes));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Ungültiges Backup-Objekt im Link");
+  }
+  return parsed;
+}
+
+async function importJsonPayload(data, successMessage = "Backup erfolgreich importiert!") {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("Backup muss ein JSON-Objekt sein.");
+  }
+  await api("/api/import", { method: "POST", body: JSON.stringify(data) });
+  state.sim.monthly_savings = null;
+  toast(successMessage);
+  await loadDashboard();
+}
+
+async function tryImportFromHash() {
+  const rawHash = window.location.hash ? window.location.hash.slice(1) : "";
+  if (!rawHash) return false;
+  const params = new URLSearchParams(rawHash);
+  const token = params.get("import");
+  if (!token) return false;
+  try {
+    const data = decodeBackupHash(token);
+    await api("/api/import", { method: "POST", body: JSON.stringify(data) });
+    state.sim.monthly_savings = null;
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    } else {
+      window.location.hash = "";
+    }
+    toast("Backup aus Link erfolgreich importiert!");
+    return true;
+  } catch (err) {
+    toast(`Link-Import fehlgeschlagen: ${err.message}`);
+    return false;
+  }
 }
 
 initEvents();
-loadDashboard().catch((err) => toast(`Fehler beim Laden: ${err.message}`));
+tryImportFromHash()
+  .then(() => loadDashboard())
+  .catch((err) => toast(`Fehler beim Laden: ${err.message}`));
