@@ -1534,9 +1534,7 @@ function initEvents() {
   };
 
   document.getElementById("btn-alerts").onclick = openAlertsModal;
-  document.getElementById("btn-add-inventory").onclick = () => openInventoryModal();
   document.getElementById("btn-add-inventory-2").onclick = () => openInventoryModal();
-  document.getElementById("btn-add-wishlist").onclick = () => openWishlistModal();
   document.getElementById("btn-add-wishlist-2").onclick = () => openWishlistModal();
   document.getElementById("btn-add-watch").onclick = () => openWatchModal();
   document.getElementById("btn-add-listing").onclick = () => openListingModal();
