@@ -21,11 +21,14 @@ from analysis import (  # noqa: E402
     analyze_wishlist,
     estimate_tradein_for_condition,
     get_seasonal_guidance,
+    lookup_scraped_tradein,
     run_full_analysis,
 )
 from db import clear_all_data, get_connection, get_settings, init_db  # noqa: E402
 from monitor import (  # noqa: E402
     build_platform_links,
+    extract_rebuy_docs,
+    match_rebuy_doc,
     parse_ebay_sold_text,
     parse_feed_payload,
     parse_listing_text,
@@ -481,6 +484,71 @@ class TestHTTPAPI(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+    def test_rebuy_extraction_matching_and_scraped_tradein_lookup(self) -> None:
+        sample_html = (
+            'window.__DATA__ = {"searchResponse":{"products":{"docs":['
+            '{"name":"Kamerabuch Fujifilm X-T3","variants":[{"label":"A1","purchasePrice":25,"price":649}]},'
+            '{"name":"Fujifilm X-T3 Systemkamera Body silber","variants":[{"label":"A2","purchasePrice":47447,"price":69499}]},'
+            '{"name":"Fujifilm X-T3 Systemkamera Body schwarz","variants":[{"label":"A2","purchasePrice":41984,"price":68999}]},'
+            '{"name":"Sigma C 18-50 mm F2.8 DC DN (Sony E-mount Anschluss) schwarz","variants":[{"label":"A1","purchasePrice":29404,"price":48199}]}'
+            ']}}};'
+        )
+        docs = extract_rebuy_docs(sample_html)
+        self.assertEqual(len(docs), 4)
+
+        matched_xt3 = match_rebuy_doc("Fuji Xt3", docs)
+        self.assertIsNotNone(matched_xt3)
+        self.assertEqual(matched_xt3["name"], "Fujifilm X-T3 Systemkamera Body schwarz")
+
+        # Explicit Fujifilm X mount request must reject Sony E-mount result
+        self.assertIsNone(match_rebuy_doc("SIGMA 18–50mm F2.8 DC DN (FUJIFILM X MOUNT)", docs))
+
+        cache = {
+            "items": {
+                "fuji xt3": {
+                    "name": "Fuji Xt3",
+                    "matched_title": "Fujifilm X-T3 Systemkamera Body schwarz",
+                    "portal": "Rebuy",
+                    "url": "https://www.rebuy.de/verkaufen/suche?query=Fujifilm%20X-T3",
+                    "conditions": {"Sehr gut": 419.84},
+                }
+            }
+        }
+        scraped = lookup_scraped_tradein("Fuji Xt3", "Sehr gut", cache)
+        self.assertIsNotNone(scraped)
+        self.assertEqual(scraped["price"], 419.84)
+
+        res = analyze_inventory(
+            [
+                {
+                    "id": 6,
+                    "name": "Fuji Xt3",
+                    "category": "Kamera",
+                    "condition": "Sehr gut",
+                    "estimated_private_price": 600.0,
+                    "estimated_tradein_price": 0.0,
+                    "status": "geplant",
+                },
+                {
+                    "id": 7,
+                    "name": "SIGMA 18–50mm F2.8 DC DN (FUJIFILM X MOUNT)",
+                    "category": "Kamera",
+                    "condition": "Wie neu",
+                    "estimated_private_price": 400.0,
+                    "estimated_tradein_price": 0.0,
+                    "status": "geplant",
+                },
+            ],
+            {"current_budget": 0, "monthly_savings": 100, "safety_buffer": 0},
+            tradein_cache=cache,
+        )
+        by_id = {x["id"]: x for x in res["items"]}
+        self.assertTrue(by_id[6]["tradein_is_scraped"])
+        self.assertEqual(by_id[6]["tradein_net"], 419.84)
+        self.assertEqual(by_id[6]["tradein_best_portal"], "Rebuy")
+        self.assertFalse(by_id[7]["tradein_is_scraped"])
+        self.assertEqual(by_id[7]["tradein_net"], 325.0)
 
 
 if __name__ == "__main__":

@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import statistics
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
+
+DEFAULT_TRADEIN_CACHE_PATH = Path(__file__).resolve().parent / "static" / "tradein-prices.json"
 
 GERMAN_MONTHS = [
     "",
@@ -145,44 +149,100 @@ CONDITION_PORTAL_RATES: dict[str, dict[str, float]] = {
 }
 
 
+def normalize_tradein_key(name: str) -> str:
+    return re.sub(r"\s+", " ", str(name or "").replace("–", "-").replace("—", "-").strip().lower())
+
+
+def load_tradein_cache(path: Path | None = None) -> dict[str, Any]:
+    target = path or DEFAULT_TRADEIN_CACHE_PATH
+    if not target.exists():
+        return {"items": {}}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {"items": {}}
+    except (OSError, json.JSONDecodeError):
+        return {"items": {}}
+
+
+def lookup_scraped_tradein(
+    item_name: str,
+    condition: str,
+    tradein_cache: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    items = (tradein_cache or {}).get("items") or {}
+    if not isinstance(items, dict) or not item_name:
+        return None
+    key = normalize_tradein_key(item_name)
+    entry = items.get(key)
+    if not entry:
+        for val in items.values():
+            if isinstance(val, dict) and normalize_tradein_key(val.get("name") or "") == key:
+                entry = val
+                break
+    if not isinstance(entry, dict):
+        return None
+    conditions = entry.get("conditions") or {}
+    price = _safe_float(conditions.get(condition), 0.0)
+    if price <= 0:
+        return None
+    return {
+        "price": round(price, 2),
+        "portal": str(entry.get("portal") or "Rebuy"),
+        "matched_title": str(entry.get("matched_title") or ""),
+        "url": str(entry.get("url") or ""),
+    }
+
+
 def estimate_tradein_for_condition(
     private_price: float,
     condition: str,
     category: str = "Kamera",
     is_legacy_model: bool = False,
+    scraped_offer: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Estimate dealer buyback offers across MPB, Calumet, and Rebuy for a given condition."""
-    if private_price <= 0:
-        return {
-            "best_price": 0.0,
-            "best_portal": "MPB",
-            "portals": {"MPB": 0.0, "Calumet": 0.0, "Rebuy": 0.0},
-            "pct": 0,
-        }
-
-    base_rates = CONDITION_PORTAL_RATES.get(condition, CONDITION_PORTAL_RATES["Sehr gut"])
-    cat_adj = 0.02 if category == "Objektiv" else (0.0 if category == "Kamera" else -0.04)
-    legacy_adj = -0.02 if is_legacy_model else 0.0
-
-    portals: dict[str, float] = {}
+    """Resolve dealer buyback offers: real scraped Rebuy offer first, condition-rate estimate fallback."""
+    portals: dict[str, float] = {"MPB": 0.0, "Calumet": 0.0, "Rebuy": 0.0}
     best_portal = "MPB"
     best_price = 0.0
     best_rate = 0.0
 
-    for portal, rate in base_rates.items():
-        eff_rate = max(0.30, min(0.88, rate + cat_adj + legacy_adj))
-        est = round((private_price * eff_rate) / 5.0) * 5.0
-        portals[portal] = round(est, 2)
-        if est > best_price:
-            best_price = round(est, 2)
-            best_portal = portal
-            best_rate = eff_rate
+    if private_price > 0:
+        base_rates = CONDITION_PORTAL_RATES.get(condition, CONDITION_PORTAL_RATES["Sehr gut"])
+        cat_adj = 0.02 if category == "Objektiv" else (0.0 if category == "Kamera" else -0.04)
+        legacy_adj = -0.02 if is_legacy_model else 0.0
+
+        for portal, rate in base_rates.items():
+            eff_rate = max(0.30, min(0.88, rate + cat_adj + legacy_adj))
+            est = round((private_price * eff_rate) / 5.0) * 5.0
+            portals[portal] = round(est, 2)
+            if est > best_price:
+                best_price = round(est, 2)
+                best_portal = portal
+                best_rate = eff_rate
+
+    if scraped_offer and _safe_float(scraped_offer.get("price"), 0.0) > 0:
+        scraped_price = round(_safe_float(scraped_offer.get("price"), 0.0), 2)
+        portal_name = str(scraped_offer.get("portal") or "Rebuy")
+        portals[portal_name] = scraped_price
+        pct = int(round((scraped_price / private_price) * 100)) if private_price > 0 else 0
+        return {
+            "best_price": scraped_price,
+            "best_portal": portal_name,
+            "portals": portals,
+            "pct": pct,
+            "is_scraped": True,
+            "matched_title": str(scraped_offer.get("matched_title") or ""),
+            "scraped_url": str(scraped_offer.get("url") or ""),
+        }
 
     return {
         "best_price": best_price,
         "best_portal": best_portal,
         "portals": portals,
         "pct": int(round(best_rate * 100)),
+        "is_scraped": False,
+        "matched_title": "",
+        "scraped_url": "",
     }
 
 
@@ -217,9 +277,11 @@ def analyze_inventory(
     sim_private_discount_pct: float = 0.0,
     sim_instant_tradein: bool = False,
     sold_comps: list[dict[str, Any]] | None = None,
+    tradein_cache: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     now = now or datetime.now()
     sold_stats_map = _group_sold_stats(sold_comps)
+    active_tradein_cache = load_tradein_cache() if tradein_cache is None else tradein_cache
 
     analyzed_items: list[dict[str, Any]] = []
     sold_realized_total = 0.0
@@ -255,7 +317,12 @@ def analyze_inventory(
         usage = item.get("usage_frequency") or "selten"
 
         priv_net = compute_private_net(priv_est, 1.0, 0.0, sim_private_discount_pct)
-        tradein_breakdown = estimate_tradein_for_condition(priv_est, condition, category, is_legacy)
+        scraped_offer = lookup_scraped_tradein(
+            str(item.get("name") or ""), condition, active_tradein_cache
+        )
+        tradein_breakdown = estimate_tradein_for_condition(
+            priv_est, condition, category, is_legacy, scraped_offer=scraped_offer
+        )
 
         if manual_trade_est > 0:
             trade_net = round(manual_trade_est, 2)
@@ -264,11 +331,12 @@ def analyze_inventory(
         else:
             trade_net = tradein_breakdown["best_price"]
             tradein_is_auto = True
-            tradein_source = (
-                f"Auto ({condition}: ~{tradein_breakdown['pct']}% · Bester: {tradein_breakdown['best_portal']})"
-                if priv_est > 0
-                else "Auto (Privatpreis angeben)"
-            )
+            if tradein_breakdown.get("is_scraped"):
+                tradein_source = f"{tradein_breakdown['best_portal']} ({condition})"
+            elif priv_est > 0:
+                tradein_source = f"Auto ({condition}: ~{tradein_breakdown['pct']}% · Bester: {tradein_breakdown['best_portal']})"
+            else:
+                tradein_source = "Auto (Privatpreis angeben)"
 
         channel = item.get("selling_channel") or "Unentschieden"
         status = item.get("status") or "geplant"
@@ -371,6 +439,8 @@ def analyze_inventory(
                 "manual_tradein_price": round(manual_trade_est, 2),
                 "tradein_net": trade_net,
                 "tradein_is_auto": tradein_is_auto,
+                "tradein_is_scraped": bool(tradein_breakdown.get("is_scraped")) if tradein_is_auto else False,
+                "tradein_matched_title": tradein_breakdown.get("matched_title") or "",
                 "tradein_source": tradein_source,
                 "tradein_portals": tradein_breakdown["portals"],
                 "tradein_best_portal": tradein_breakdown["best_portal"],
@@ -1029,6 +1099,7 @@ def run_full_analysis(
     sim_private_discount_pct: float = 0.0,
     sim_instant_tradein: bool = False,
     sold_comps: list[dict[str, Any]] | None = None,
+    tradein_cache: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     now = now or datetime.now()
     inv_analysis = analyze_inventory(
@@ -1038,6 +1109,7 @@ def run_full_analysis(
         sim_private_discount_pct=sim_private_discount_pct,
         sim_instant_tradein=sim_instant_tradein,
         sold_comps=sold_comps,
+        tradein_cache=tradein_cache,
     )
     wish_analysis = analyze_wishlist(
         wishlist,

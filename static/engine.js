@@ -569,29 +569,83 @@
     };
   }
 
-  function estimateTradeinForCondition(privatePrice, condition, category = "Kamera", isLegacy = false) {
-    if (privatePrice <= 0) {
-      return { best_price: 0, best_portal: "MPB", portals: { MPB: 0, Calumet: 0, Rebuy: 0 }, pct: 0 };
+  const normalizeTradeinKey = (name) =>
+    String(name || "")
+      .replace(/[–—]/g, "-")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+
+  function lookupScrapedTradein(itemName, condition) {
+    const cache = global.GearRadarTradeinCache;
+    const items = cache && typeof cache === "object" ? cache.items : null;
+    if (!items || !itemName) return null;
+    const key = normalizeTradeinKey(itemName);
+    let entry = items[key];
+    if (!entry) {
+      for (const val of Object.values(items)) {
+        if (val && normalizeTradeinKey(val.name || "") === key) {
+          entry = val;
+          break;
+        }
+      }
     }
-    const baseRates = CONDITION_PORTAL_RATES[condition] || CONDITION_PORTAL_RATES["Sehr gut"];
-    const catAdj = category === "Objektiv" ? 0.02 : category === "Kamera" ? 0 : -0.04;
-    const legAdj = isLegacy ? -0.02 : 0;
-    const portals = {};
+    if (!entry || !entry.conditions) return null;
+    const price = num(entry.conditions[condition], 0);
+    if (price <= 0) return null;
+    return {
+      price: Math.round(price * 100) / 100,
+      portal: entry.portal || "Rebuy",
+      matched_title: entry.matched_title || "",
+      url: entry.url || "",
+    };
+  }
+
+  function estimateTradeinForCondition(privatePrice, condition, category = "Kamera", isLegacy = false, scrapedOffer = null) {
+    const portals = { MPB: 0, Calumet: 0, Rebuy: 0 };
     let bestPortal = "MPB";
     let bestPrice = 0;
     let bestRate = 0;
 
-    for (const [portal, rate] of Object.entries(baseRates)) {
-      const eff = Math.max(0.3, Math.min(0.88, rate + catAdj + legAdj));
-      const est = Math.round((privatePrice * eff) / 5) * 5;
-      portals[portal] = est;
-      if (est > bestPrice) {
-        bestPrice = est;
-        bestPortal = portal;
-        bestRate = eff;
+    if (privatePrice > 0) {
+      const baseRates = CONDITION_PORTAL_RATES[condition] || CONDITION_PORTAL_RATES["Sehr gut"];
+      const catAdj = category === "Objektiv" ? 0.02 : category === "Kamera" ? 0 : -0.04;
+      const legAdj = isLegacy ? -0.02 : 0;
+
+      for (const [portal, rate] of Object.entries(baseRates)) {
+        const eff = Math.max(0.3, Math.min(0.88, rate + catAdj + legAdj));
+        const est = Math.round((privatePrice * eff) / 5) * 5;
+        portals[portal] = est;
+        if (est > bestPrice) {
+          bestPrice = est;
+          bestPortal = portal;
+          bestRate = eff;
+        }
       }
     }
-    return { best_price: bestPrice, best_portal: bestPortal, portals, pct: Math.round(bestRate * 100) };
+
+    if (scrapedOffer && num(scrapedOffer.price, 0) > 0) {
+      const scrapedPrice = Math.round(num(scrapedOffer.price, 0) * 100) / 100;
+      const portalName = scrapedOffer.portal || "Rebuy";
+      portals[portalName] = scrapedPrice;
+      return {
+        best_price: scrapedPrice,
+        best_portal: portalName,
+        portals,
+        pct: privatePrice > 0 ? Math.round((scrapedPrice / privatePrice) * 100) : 0,
+        is_scraped: true,
+        matched_title: scrapedOffer.matched_title || "",
+      };
+    }
+
+    return {
+      best_price: bestPrice,
+      best_portal: bestPortal,
+      portals,
+      pct: Math.round(bestRate * 100),
+      is_scraped: false,
+      matched_title: "",
+    };
   }
 
   function groupSoldStats(soldComps) {
@@ -693,13 +747,16 @@
       const manualTrade = num(item.estimated_tradein_price);
 
       const privNet = Math.round(Math.max(0, privEst * Math.max(0.3, 1 + simDiscount / 100)) * 100) / 100;
-      const tradeBreakdown = estimateTradeinForCondition(privEst, condition, category, isLegacy);
+      const scrapedOffer = lookupScrapedTradein(item.name, condition);
+      const tradeBreakdown = estimateTradeinForCondition(privEst, condition, category, isLegacy, scrapedOffer);
       const tradeinIsAuto = manualTrade <= 0;
       const tradeNet = tradeinIsAuto ? tradeBreakdown.best_price : Math.round(manualTrade * 100) / 100;
       const tradeinSource = tradeinIsAuto
-        ? privEst > 0
-          ? `Auto (${condition}: ~${tradeBreakdown.pct}% · Bester: ${tradeBreakdown.best_portal})`
-          : "Auto (Privatpreis angeben)"
+        ? tradeBreakdown.is_scraped
+          ? `${tradeBreakdown.best_portal} (${condition})`
+          : privEst > 0
+            ? `Auto (${condition}: ~${tradeBreakdown.pct}% · Bester: ${tradeBreakdown.best_portal})`
+            : "Auto (Privatpreis angeben)"
         : "Manuell (eigener Ankaufspreis)";
 
       const diffEur = Math.round((privNet - tradeNet) * 100) / 100;
@@ -778,6 +835,8 @@
         manual_tradein_price: Math.round(manualTrade * 100) / 100,
         tradein_net: tradeNet,
         tradein_is_auto: tradeinIsAuto,
+        tradein_is_scraped: tradeinIsAuto ? Boolean(tradeBreakdown.is_scraped) : false,
+        tradein_matched_title: tradeBreakdown.matched_title || "",
         tradein_source: tradeinSource,
         tradein_portals: tradeBreakdown.portals,
         tradein_best_portal: tradeBreakdown.best_portal,

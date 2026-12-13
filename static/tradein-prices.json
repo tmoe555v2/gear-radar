@@ -1,0 +1,44 @@
+{
+  "updated_at": "2026-12-13T21:19:18",
+  "source": "Rebuy",
+  "items": {
+    "fuji xt3": {
+      "name": "Fuji Xt3",
+      "search_query": "Fujifilm X-T3",
+      "matched_title": "Fujifilm X-T3 Systemkamera Body schwarz",
+      "portal": "Rebuy",
+      "url": "https://www.rebuy.de/verkaufen/suche?query=Fujifilm%20X-T3",
+      "conditions": {
+        "Wie neu": 453.43,
+        "Sehr gut": 419.84,
+        "Gut": 356.87,
+        "Stark gebraucht": 272.9
+      },
+      "sell_prices": {
+        "Wie neu": 744.99,
+        "Sehr gut": 689.99,
+        "Gut": 654.99,
+        "Stark gebraucht": 585.99
+      }
+    },
+    "fujinon xf23mmf2 r wr": {
+      "name": "FUJINON  XF23mmF2 R WR",
+      "search_query": "FUJINON XF 23mm F2 R WR",
+      "matched_title": "Fujifilm Fujinon XF 23 mm F2.0 R WR 43 mm Filtergewinde (Fujifilm XF Anschluss) schwarz",
+      "portal": "Rebuy",
+      "url": "https://www.rebuy.de/verkaufen/suche?query=FUJINON%20XF%2023mm%20F2%20R%20WR",
+      "conditions": {
+        "Wie neu": 192.2,
+        "Sehr gut": 173.15,
+        "Gut": 141.99,
+        "Stark gebraucht": 112.55
+      },
+      "sell_prices": {
+        "Wie neu": 295.99,
+        "Sehr gut": 273.99,
+        "Gut": 251.99,
+        "Stark gebraucht": 232.99
+      }
+    }
+  }
+}

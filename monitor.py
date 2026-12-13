@@ -656,3 +656,184 @@ def summarize_sold_comps(comps: list[dict[str, Any]]) -> dict[str, Any]:
         "min": round(min(prices), 2),
         "max": round(max(prices), 2),
     }
+
+
+REBUY_GRADE_MAP: dict[str, str] = {
+    "A1": "Wie neu",
+    "A2": "Sehr gut",
+    "A3": "Gut",
+    "A4": "Stark gebraucht",
+}
+
+_REBUY_NON_GEAR_KEYWORDS = (
+    "kamerabuch",
+    "handbuch",
+    "bedienungsanleitung",
+    "gegenlichtblende",
+    "objektivdeckel",
+    "displayschutz",
+    "schutzfolie",
+    "tragegurt",
+    "kameratasche",
+    "ladegerät",
+    "akku",
+    "fernbedienung",
+    "stativschelle",
+)
+
+_MOUNT_FAMILIES: dict[str, tuple[str, ...]] = {
+    "fujifilm": ("fujifilm", "fuji x", "x-mount", "x mount", "xf ", "xf-anschluss"),
+    "sony": ("sony", "e-mount", "e mount", "fe ", "fe-mount"),
+    "canon": ("canon", "rf-mount", "rf mount", "ef-mount", "ef mount", "ef-s", "ef-m"),
+    "nikon": ("nikon", "z-mount", "z mount", "f-mount", "f mount"),
+    "leica_l": ("l-mount", "l mount", "panasonic s", "sigma fp"),
+    "mft": ("micro four thirds", "mft", "olympus", "om system"),
+}
+
+
+def normalize_rebuy_query(query: str) -> str:
+    """Normalize shorthand camera gear names for cleaner Rebuy search matches."""
+    s = str(query or "").replace("–", "-").replace("—", "-")
+    s = re.sub(r"\([^)]*\)", " ", s)
+    s = re.sub(r"\bxt(\d+)\b", r"X-T\1", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bxs(\d+)\b", r"X-S\1", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bfuji\b", "Fujifilm", s, flags=re.IGNORECASE)
+    s = re.sub(r"(?i)\bxf(\d)", r"XF \1", s)
+    s = re.sub(r"(?i)(\d+(?:\.\d+)?)\s*mm\s*f/?(\d+(?:\.\d+)?)", r"\1mm F\2", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _detect_mounts(text: str) -> set[str]:
+    low = f" {str(text or '').lower()} "
+    found: set[str] = set()
+    for mount, markers in _MOUNT_FAMILIES.items():
+        if any(m in low for m in markers):
+            found.add(mount)
+    return found
+
+
+def extract_rebuy_docs(html: str) -> list[dict[str, Any]]:
+    """Extract searchResponse.products.docs list from a Rebuy search HTML page."""
+    marker = '"searchResponse":'
+    idx = html.find(marker)
+    if idx == -1:
+        return []
+    decoder = json.JSONDecoder()
+    try:
+        obj, _ = decoder.raw_decode(html[idx + len(marker) :].lstrip())
+    except (json.JSONDecodeError, ValueError):
+        return []
+    docs = (obj or {}).get("products", {}).get("docs", [])
+    return docs if isinstance(docs, list) else []
+
+
+def match_rebuy_doc(raw_query: str, docs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Find the best matching Rebuy product doc while rejecting mount mismatches and accessories."""
+    if not docs:
+        return None
+    norm_q = normalize_rebuy_query(raw_query).lower()
+    raw_low = str(raw_query or "").lower().replace("–", "-").replace("—", "-")
+    query_mounts = _detect_mounts(raw_low)
+    # Remove stop tokens to isolate model / focal length tokens
+    stop_tokens = {"fujifilm", "fujinon", "sigma", "sony", "canon", "nikon", "tamron", "mount", "mm", "wr", "dn", "dc", "dg", "art"}
+    q_tokens = [
+        t for t in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)?", norm_q)
+        if len(t) >= 2 and t not in stop_tokens and not re.fullmatch(r"f\d+(?:\.\d+)?", t)
+    ]
+    wants_silver = "silber" in raw_low or "silver" in raw_low
+
+    best_doc: dict[str, Any] | None = None
+    best_score = -1.0
+
+    for doc in docs:
+        if not isinstance(doc, dict):
+            continue
+        title = str(doc.get("name") or "").strip()
+        if not title:
+            continue
+        t_low = title.lower().replace("–", "-").replace("—", "-")
+
+        if any(kw in t_low for kw in _REBUY_NON_GEAR_KEYWORDS) and not any(kw in raw_low for kw in _REBUY_NON_GEAR_KEYWORDS):
+            continue
+
+        doc_mounts = _detect_mounts(t_low)
+        if query_mounts and doc_mounts and not (query_mounts & doc_mounts):
+            # Explicit mount conflict (e.g. Fujifilm X mount requested, Sony E-mount returned)
+            continue
+
+        # Must match core numeric/model tokens (e.g. x-t3, 18-50, 23)
+        missing_core = [t for t in q_tokens if t not in t_low and t.replace("-", "") not in t_low.replace("-", "")]
+        if missing_core:
+            continue
+
+        score = 100.0
+        if query_mounts and (query_mounts & doc_mounts):
+            score += 20.0
+        if "schwarz" in t_low and not wants_silver:
+            score += 5.0
+        elif "silber" in t_low and wants_silver:
+            score += 5.0
+
+        variants = doc.get("variants") or []
+        has_purchase = any((v.get("purchasePrice") or 0) > 0 for v in variants if isinstance(v, dict))
+        if not has_purchase:
+            continue
+
+        if score > best_score:
+            best_score = score
+            best_doc = doc
+
+    return best_doc
+
+
+def fetch_rebuy_tradein(query: str, timeout: int = 10) -> dict[str, Any] | None:
+    """Scrape real Rebuy purchase prices per condition (A1-A4) for a gear query."""
+    search_q = normalize_rebuy_query(query)
+    if not search_q:
+        return None
+    url = f"https://www.rebuy.de/verkaufen/suche?query={urllib.parse.quote(search_q)}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Accept-Language": "de-DE,de;q=0.9,en;q=0.8",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        html = resp.read().decode("utf-8", errors="replace")
+
+    docs = extract_rebuy_docs(html)
+    doc = match_rebuy_doc(query, docs)
+    if not doc:
+        return None
+
+    conditions: dict[str, float] = {}
+    sell_prices: dict[str, float] = {}
+    for var in doc.get("variants") or []:
+        if not isinstance(var, dict):
+            continue
+        cond = REBUY_GRADE_MAP.get(str(var.get("label") or "").upper())
+        if not cond:
+            continue
+        buy_cents = float(var.get("purchasePrice") or 0)
+        sell_cents = float(var.get("price") or 0)
+        if buy_cents > 0:
+            conditions[cond] = round(buy_cents / 100.0, 2)
+        if sell_cents > 0:
+            sell_prices[cond] = round(sell_cents / 100.0, 2)
+
+    if not conditions:
+        return None
+
+    return {
+        "name": query,
+        "search_query": search_q,
+        "matched_title": str(doc.get("name") or "").strip(),
+        "portal": "Rebuy",
+        "url": url,
+        "conditions": conditions,
+        "sell_prices": sell_prices,
+    }

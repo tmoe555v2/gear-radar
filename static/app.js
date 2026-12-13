@@ -513,7 +513,7 @@ function renderInventory(inventory, budget) {
               <a href="#" onclick="event.preventDefault();openEbaySoldModal('inventory', ${item.id})" style="color:var(--cyan);">eBay-Basis</a>
             </div>
           </div>
-          <div class="meta-cell">
+          <div class="meta-cell" title="${esc(item.tradein_matched_title || "")}">
             <label>Händler-Ankauf</label>
             <strong>${eur(item.tradein_net)}</strong>
             <div class="muted">${esc(item.tradein_source || "")} · Diff ${item.diff_eur >= 0 ? "+" : ""}${eur(item.diff_eur)}</div>
@@ -534,7 +534,8 @@ function renderInventory(inventory, budget) {
             ${(item.tradein_links || [])
               .map((tl) => {
                 const est = item.tradein_portals ? item.tradein_portals[tl.portal] : null;
-                return `<a class="platform-link" href="${esc(tl.url)}" target="_blank" rel="noopener">${esc(tl.label)}${est ? ` (~${eur(est)})` : ""}</a>`;
+                const isExact = item.tradein_is_scraped && tl.portal === item.tradein_best_portal;
+                return `<a class="platform-link" href="${esc(tl.url)}" target="_blank" rel="noopener">${esc(tl.label)}${est ? ` (${isExact ? "" : "~"}${eur(est)})` : ""}</a>`;
               })
               .join("")}
           </div>
@@ -1737,7 +1738,20 @@ async function tryImportFromHash() {
   }
 }
 
+async function loadTradeinCache() {
+  try {
+    const res = await fetch("./tradein-prices.json", { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && typeof data === "object") {
+        window.GearRadarTradeinCache = data;
+      }
+    }
+  } catch (_) {}
+}
+
 initEvents();
 tryImportFromHash()
+  .then(() => loadTradeinCache())
   .then(() => loadDashboard())
   .catch((err) => toast(`Fehler beim Laden: ${err.message}`));

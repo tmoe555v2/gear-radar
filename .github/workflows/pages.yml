@@ -3,6 +3,8 @@ name: Deploy GearRadar to GitHub Pages
 on:
   push:
     branches: ["main"]
+  schedule:
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -23,6 +25,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Refresh Rebuy trade-in cache
+        run: python3 scripts/update_tradein_prices.py --best-effort
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload static artifact
