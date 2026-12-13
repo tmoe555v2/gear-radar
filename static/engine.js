@@ -1,0 +1,1678 @@
+/**
+ * GearRadar Client-Side Engine & localStorage Backend
+ * Enables 100% static hosting on GitHub Pages without a Python backend.
+ */
+(function (global) {
+  "use strict";
+
+  const STORAGE_KEY = "gearradar_state_v1";
+
+  const GERMAN_MONTHS = [
+    "",
+    "Januar",
+    "Februar",
+    "März",
+    "April",
+    "Mai",
+    "Juni",
+    "Juli",
+    "August",
+    "September",
+    "Oktober",
+    "November",
+    "Dezember",
+  ];
+
+  const SEASONAL_PROFILES = {
+    1: {
+      buy_rating: "Sehr gut",
+      sell_rating: "Schwach",
+      buy_note: "Nach Weihnachten und Neujahr drücken viele Verkäufer Preise wegen Rechnungen & Upgrades.",
+      sell_note: "Geringere Nachfrage nach den Feiertagen — besser nur bei akutem Geldbedarf verkaufen.",
+    },
+    2: {
+      buy_rating: "Sehr gut",
+      sell_rating: "Mittel",
+      buy_note: "Ruhiger Gebrauchtmarkt mit viel Verhandlungsspielraum vor der Frühjahrssaison.",
+      sell_note: "Nachfrage zieht Ende Februar langsam wieder an.",
+    },
+    3: {
+      buy_rating: "Gut",
+      sell_rating: "Gut",
+      buy_note: "Ausgewogener Markt; vor Ostern tauchen viele Systemwechsel-Angebote auf.",
+      sell_note: "Frühjahrs- und Osterkäufe starten — gute Preise für Reise- & Allround-Optiken.",
+    },
+    4: {
+      buy_rating: "Mittel",
+      sell_rating: "Sehr gut",
+      buy_note: "Steigende Nachfrage vor Urlaubs- und Hochzeitssaison lässt Preise leicht anziehen.",
+      sell_note: "Top-Verkaufszeit für lichtstarke Objektive, Kameras und Reise-Zooms.",
+    },
+    5: {
+      buy_rating: "Schwach",
+      sell_rating: "Sehr gut",
+      buy_note: "Hohe Käuferkonkurrenz auf Kleinanzeigen & DSLR-Forum.",
+      sell_note: "Hochsaison für Verkäufe — maximale Privatpreise erzielbar.",
+    },
+    6: {
+      buy_rating: "Mittel",
+      sell_rating: "Sehr gut",
+      buy_note: "Vor dem Sommerurlaub sind Preise oft fest; auf Einzel-Schnäppchen achten.",
+      sell_note: "Starkes Verkaufsfenster vor den Sommerferien.",
+    },
+    7: {
+      buy_rating: "Gut",
+      sell_rating: "Gut",
+      buy_note: "Sommerloch senkt Gebrauchtpreise spürbar — gute Zeit für Geduldige.",
+      sell_note: "Solide, aber Verhandlungen dauern im Hochsommer oft länger.",
+    },
+    8: {
+      buy_rating: "Gut",
+      sell_rating: "Mittel",
+      buy_note: "Viele Rückläufer nach dem Urlaub und Vorfreude auf Herbst-Ankündigungen.",
+      sell_note: "Mäßige Nachfrage während der Hauptferienzeit.",
+    },
+    9: {
+      buy_rating: "Gut",
+      sell_rating: "Gut",
+      buy_note: "Herbst-Neuvorstellungen sorgen oft für Upgrade-Verkäufe der Vorgängermodelle.",
+      sell_note: "Gute Nachfrage für Studio-, Porträt- und Herbst-Gear.",
+    },
+    10: {
+      buy_rating: "Gut",
+      sell_rating: "Gut",
+      buy_note: "Vor Black Friday fallen bereits viele Gebrauchtpreise älterer Generationen.",
+      sell_note: "Noch gute Preise vor den großen November-Rabattaktionen.",
+    },
+    11: {
+      buy_rating: "Sehr gut",
+      sell_rating: "Mittel",
+      buy_note: "Black Friday & Hersteller-Cashback drücken Gebrauchtpreise stark — top Kaufzeit!",
+      sell_note: "Konkurrenz durch Neupreis-Deals; nur gut bepreiste Artikel gehen schnell weg.",
+    },
+    12: {
+      buy_rating: "Gut",
+      sell_rating: "Gut",
+      buy_note: "Winter-Cashback hält Neu-/Händlerpreise niedrig; zwischen den Jahren folgen oft Notverkäufe.",
+      sell_note: "Bis Mitte Dezember hohe Geschenk-Nachfrage (v. a. Einsteiger-/Kompakt-Gear), danach flacht es ab.",
+    },
+  };
+
+  const DEFAULT_SETTINGS = {
+    current_budget: 550,
+    monthly_savings: 250,
+    safety_buffer: 150,
+    warranty_risk_premium_pct: 10,
+    monitor_interval_min: 30,
+    is_demo: true,
+  };
+
+  const CONDITION_PORTAL_RATES = {
+    "Wie neu": { MPB: 0.81, Calumet: 0.79, Rebuy: 0.74 },
+    "Sehr gut": { MPB: 0.76, Calumet: 0.74, Rebuy: 0.69 },
+    Gut: { MPB: 0.67, Calumet: 0.65, Rebuy: 0.6 },
+    "Stark gebraucht": { MPB: 0.53, Calumet: 0.5, Rebuy: 0.45 },
+  };
+
+  const DEFAULT_SOLD_EXCLUDES =
+    "defekt, bastler, leerkarton, nur karton, nur ovp, ovp leer, ersatzteil, anleitung, dummy, kaputt";
+
+  const isoNow = (daysOffset = 0, hoursOffset = 0) => {
+    const d = new Date(Date.now() - daysOffset * 86400000 - hoursOffset * 3600000);
+    return d.toISOString().slice(0, 19);
+  };
+
+  function createDemoStore() {
+    return {
+      nextId: 100,
+      settings: { ...DEFAULT_SETTINGS },
+      inventory: [
+        {
+          id: 1,
+          name: "Sony Alpha 7 III (Body)",
+          brand: "Sony",
+          category: "Kamera",
+          condition: "Sehr gut",
+          purchase_price: 1799,
+          estimated_private_price: 1020,
+          estimated_tradein_price: 840,
+          sold_price: null,
+          selling_channel: "Privat",
+          status: "inseriert",
+          usage_frequency: "selten",
+          is_legacy_model: 1,
+          expected_days_to_sell: 18,
+          listed_at: isoNow(5),
+          sold_at: null,
+          notes: "Ca. 18.400 Auslösungen, OVP vorhanden, 2 Original-Akkus.",
+          created_at: isoNow(14),
+        },
+        {
+          id: 2,
+          name: "Tamron 28-75mm f/2.8 Di III RXD (G1)",
+          brand: "Tamron",
+          category: "Objektiv",
+          condition: "Sehr gut",
+          purchase_price: 749,
+          estimated_private_price: 490,
+          estimated_tradein_price: 420,
+          sold_price: null,
+          selling_channel: "Unentschieden",
+          status: "geplant",
+          usage_frequency: "selten",
+          is_legacy_model: 1,
+          expected_days_to_sell: 14,
+          listed_at: null,
+          sold_at: null,
+          notes: "Erste Generation, leichte Gebrauchsspuren an Gegenlichtblende.",
+          created_at: isoNow(14),
+        },
+        {
+          id: 3,
+          name: "Sony FE 50mm f/1.8",
+          brand: "Sony",
+          category: "Objektiv",
+          condition: "Gut",
+          purchase_price: 199,
+          estimated_private_price: 135,
+          estimated_tradein_price: 115,
+          sold_price: null,
+          selling_channel: "Ankauf",
+          status: "geplant",
+          usage_frequency: "nie",
+          is_legacy_model: 0,
+          expected_days_to_sell: 5,
+          listed_at: null,
+          sold_at: null,
+          notes: "Liegt seit Monaten im Schrank. Differenz Ankauf vs Privat gering.",
+          created_at: isoNow(10),
+        },
+        {
+          id: 4,
+          name: "DJI Ronin-SC Gimbal",
+          brand: "DJI",
+          category: "Drohne/Gimbal",
+          condition: "Gut",
+          purchase_price: 359,
+          estimated_private_price: 145,
+          estimated_tradein_price: 95,
+          sold_price: 150,
+          selling_channel: "Privat",
+          status: "verkauft",
+          usage_frequency: "nie",
+          is_legacy_model: 1,
+          expected_days_to_sell: 10,
+          listed_at: isoNow(20),
+          sold_at: isoNow(8),
+          notes: "Bereits über Kleinanzeigen verkauft.",
+          created_at: isoNow(25),
+        },
+      ],
+      wishlist: [
+        {
+          id: 1,
+          name: "Sony Alpha 7 IV (Body)",
+          brand: "Sony",
+          category: "Kamera",
+          priority: 1,
+          target_price: 1580,
+          market_avg_price: 1720,
+          new_price: 2299,
+          preferred_condition: "Sehr gut",
+          max_shutter_count: 25000,
+          linked_inventory_ids: [1],
+          status: "aktiv",
+          purchased_price: null,
+          purchased_at: null,
+          notes: "Haupt-Upgrade für 10-bit Video & besseren AF. Soll durch A7 III Verkauf finanziert werden.",
+          created_at: isoNow(14),
+        },
+        {
+          id: 2,
+          name: "Sigma 24-70mm f/2.8 DG DN II Art (Sony E)",
+          brand: "Sigma",
+          category: "Objektiv",
+          priority: 2,
+          target_price: 980,
+          market_avg_price: 1090,
+          new_price: 1349,
+          preferred_condition: "Wie neu",
+          max_shutter_count: null,
+          linked_inventory_ids: [2, 3],
+          status: "aktiv",
+          purchased_price: null,
+          purchased_at: null,
+          notes: "Ersetzt das Tamron G1 und 50mm f/1.8 durch schärferes Allround-Zoom.",
+          created_at: isoNow(12),
+        },
+        {
+          id: 3,
+          name: "Sony FE 35mm f/1.4 GM",
+          brand: "Sony",
+          category: "Objektiv",
+          priority: 3,
+          target_price: 960,
+          market_avg_price: 1060,
+          new_price: 1549,
+          preferred_condition: "Sehr gut",
+          max_shutter_count: null,
+          linked_inventory_ids: [],
+          status: "aktiv",
+          purchased_price: null,
+          purchased_at: null,
+          notes: "Reportage & Low-Light Traumlinse.",
+          created_at: isoNow(9),
+        },
+      ],
+      watches: [
+        {
+          id: 1,
+          wishlist_item_id: 1,
+          query: "Sony A7 IV",
+          platform: "Alle",
+          feed_url: "",
+          max_price: 1680,
+          min_price: 1100,
+          exclude_keywords: "defekt, bastler, ovp, karton, objektiv, kit",
+          active: 1,
+          last_checked_at: isoNow(0, 1),
+          last_status: "ok",
+          last_message: "Suchprofil aktiv",
+          created_at: isoNow(),
+        },
+        {
+          id: 2,
+          wishlist_item_id: 2,
+          query: "Sigma 24-70 2.8 DG DN II Sony",
+          platform: "Alle",
+          feed_url: "",
+          max_price: 1050,
+          min_price: 700,
+          exclude_keywords: "defekt, bastler, canon, nikon, l-mount",
+          active: 1,
+          last_checked_at: isoNow(0, 1),
+          last_status: "ok",
+          last_message: "Suchprofil aktiv",
+          created_at: isoNow(),
+        },
+        {
+          id: 3,
+          wishlist_item_id: 3,
+          query: "Sony FE 35mm 1.4 GM",
+          platform: "Alle",
+          feed_url: "",
+          max_price: 1020,
+          min_price: 650,
+          exclude_keywords: "defekt, bastler, sigma, samyang",
+          active: 1,
+          last_checked_at: isoNow(0, 1),
+          last_status: "ok",
+          last_message: "Suchprofil aktiv",
+          created_at: isoNow(),
+        },
+      ],
+      listings: [
+        {
+          id: 1,
+          watch_id: 1,
+          wishlist_item_id: 1,
+          title: "Sony Alpha 7 IV Body - Nur 6.200 Auslösungen, OVP & Rechnung",
+          platform: "Kleinanzeigen",
+          seller_type: "Privat",
+          price: 1540,
+          shipping: 7,
+          condition: "Wie neu",
+          shutter_count: 6200,
+          location: "München",
+          url: "https://www.kleinanzeigen.de/s-sony-a7-iv/k0",
+          external_id: "demo-ka-101",
+          status: "neu",
+          is_alert: 1,
+          notes: "Sehr fairer Preis inkl. Rechnung vom deutschen Fachhändler.",
+          first_seen_at: isoNow(0, 3),
+          last_seen_at: isoNow(0, 1),
+        },
+        {
+          id: 2,
+          watch_id: 1,
+          wishlist_item_id: 1,
+          title: "Sony ILCE-7M4 (Alpha 7 IV) - Zustand: Ausgezeichnet (12 Mon. Garantie)",
+          platform: "MPB",
+          seller_type: "Händler",
+          price: 1739,
+          shipping: 0,
+          condition: "Wie neu",
+          shutter_count: 8500,
+          location: "Berlin (Versand)",
+          url: "https://www.mpb.com/de-de/produkt/sony-alpha-7-iv",
+          external_id: "demo-mpb-102",
+          status: "beobachtet",
+          is_alert: 0,
+          notes: "Inklusive 12 Monate Gewährleistung, sofort verfügbar.",
+          first_seen_at: isoNow(3),
+          last_seen_at: isoNow(0, 1),
+        },
+        {
+          id: 3,
+          watch_id: 2,
+          wishlist_item_id: 2,
+          title: "Sigma 24-70mm F2.8 DG DN II Art für Sony E-Mount",
+          platform: "DSLR-Forum",
+          seller_type: "Privat",
+          price: 960,
+          shipping: 8,
+          condition: "Wie neu",
+          shutter_count: null,
+          location: "Köln",
+          url: "https://www.dslr-forum.de/",
+          external_id: "demo-df-201",
+          status: "neu",
+          is_alert: 1,
+          notes: "Unter Zielpreis! Verkäufer akzeptiert Abholung.",
+          first_seen_at: isoNow(0, 6),
+          last_seen_at: isoNow(0, 1),
+        },
+      ],
+      price_history: [
+        { id: 1, listing_id: 1, wishlist_item_id: 1, watch_id: 1, price: 1810, source: "Markt-Snapshot", recorded_at: isoNow(30) },
+        { id: 2, listing_id: 1, wishlist_item_id: 1, watch_id: 1, price: 1740, source: "Kleinanzeigen", recorded_at: isoNow(20) },
+        { id: 3, listing_id: 1, wishlist_item_id: 1, watch_id: 1, price: 1690, source: "Kleinanzeigen", recorded_at: isoNow(10) },
+        { id: 4, listing_id: 1, wishlist_item_id: 1, watch_id: 1, price: 1540, source: "Kleinanzeigen", recorded_at: isoNow(0) },
+        { id: 5, listing_id: 3, wishlist_item_id: 2, watch_id: 2, price: 1140, source: "Calumet", recorded_at: isoNow(21) },
+        { id: 6, listing_id: 3, wishlist_item_id: 2, watch_id: 2, price: 1050, source: "Kleinanzeigen", recorded_at: isoNow(7) },
+        { id: 7, listing_id: 3, wishlist_item_id: 2, watch_id: 2, price: 960, source: "DSLR-Forum", recorded_at: isoNow(0) },
+      ],
+      sold_comps: [
+        { id: 1, target_type: "inventory", target_id: 1, query: "Sony Alpha 7 III", title: "Sony Alpha 7 III Body - ca. 15k Auslösungen", sold_price: 1040, shipping: 6.99, sold_date: "10.12.2026", url: "", source: "eBay Verkauft", included: 1, created_at: isoNow() },
+        { id: 2, target_type: "inventory", target_id: 1, query: "Sony Alpha 7 III", title: "Sony A7 III Gehäuse OVP sehr guter Zustand", sold_price: 995, shipping: 0, sold_date: "07.12.2026", url: "", source: "eBay Verkauft", included: 1, created_at: isoNow() },
+        { id: 3, target_type: "wishlist", target_id: 1, query: "Sony Alpha 7 IV", title: "Sony Alpha 7 IV Body OVP 9.000 Auslösungen", sold_price: 1690, shipping: 6.99, sold_date: "11.12.2026", url: "", source: "eBay Verkauft", included: 1, created_at: isoNow() },
+        { id: 4, target_type: "wishlist", target_id: 1, query: "Sony Alpha 7 IV", title: "Sony A7 IV ILCE-7M4 Gehäuse Wie neu", sold_price: 1745, shipping: 0, sold_date: "08.12.2026", url: "", source: "eBay Verkauft", included: 1, created_at: isoNow() },
+      ],
+      alerts: [
+        {
+          id: 1,
+          type: "new_deal",
+          title: "Top-Angebot: Sony Alpha 7 IV für 1.540 €",
+          message: "40 € unter deinem Zielpreis (1.580 €) auf Kleinanzeigen (nur 6.200 Auslösungen). Mit Verkauf der A7 III sofort finanzierbar.",
+          related_id: 1,
+          is_read: 0,
+          created_at: isoNow(0, 3),
+        },
+        {
+          id: 2,
+          type: "sell_tip",
+          title: "Verkaufs-Tipp: Sony FE 50mm f/1.8 direkt an Ankauf geben",
+          message: "Privatpreis (135 €) liegt nur 20 € über Händler-Ankauf (115 €). Sofort-Ankauf spart Zeit & Verhandlung.",
+          related_id: 3,
+          is_read: 0,
+          created_at: isoNow(1),
+        },
+      ],
+    };
+  }
+
+  function loadStore() {
+    try {
+      const raw = global.localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch (_) {}
+    const demo = createDemoStore();
+    saveStore(demo);
+    return demo;
+  }
+
+  function saveStore(store) {
+    global.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  }
+
+  const num = (v, d = 0) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : d;
+  };
+
+  const mean = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
+
+  const median = (arr) => {
+    if (!arr.length) return 0;
+    const s = [...arr].sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 !== 0 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+  };
+
+  function buildPlatformLinks(query, minPrice, maxPrice) {
+    const q = String(query || "").trim();
+    const qEnc = encodeURIComponent(q).replace(/%20/g, "+");
+    const qSlug = encodeURIComponent(q.toLowerCase().replace(/\s+/g, "-"));
+    const minP = minPrice ? Math.round(minPrice) : "";
+    const maxP = maxPrice ? Math.round(maxPrice) : "";
+
+    const kaPrice = minP || maxP ? `preis:${minP}:${maxP}/` : "";
+    const kaUrl = `https://www.kleinanzeigen.de/s-foto/${kaPrice}${qSlug}/k0c245`;
+
+    const ep = new URLSearchParams({ _nkw: q, LH_ItemCondition: "3000", _sop: "10" });
+    if (minP) ep.set("_udlo", String(minP));
+    if (maxP) ep.set("_udhi", String(maxP));
+
+    const es = new URLSearchParams({ _nkw: q, LH_ItemCondition: "3000", LH_Sold: "1", LH_Complete: "1" });
+    return [
+      { platform: "Kleinanzeigen", label: "Kleinanzeigen (Foto)", url: kaUrl },
+      { platform: "MPB", label: "MPB DE (12 Mon. Garantie)", url: `https://www.mpb.com/de-de/suchen?q=${qEnc}` },
+      { platform: "eBay.de", label: "eBay.de Gebraucht (Neu)", url: `https://www.ebay.de/sch/i.html?${ep.toString()}` },
+      { platform: "eBay Verkauft", label: "eBay Verkauft (Marktwert)", url: `https://www.ebay.de/sch/i.html?${es.toString()}` },
+      { platform: "Calumet", label: "Calumet Gebraucht", url: `https://www.calumetphoto.de/search?q=${qEnc}` },
+      { platform: "DSLR-Forum", label: "DSLR-Forum Biete", url: `https://www.google.com/search?q=${encodeURIComponent("site:dslr-forum.de " + q)}` },
+    ];
+  }
+
+  function buildTradeinLinks(query) {
+    const qEnc = encodeURIComponent(String(query || "").trim()).replace(/%20/g, "+");
+    return [
+      { portal: "MPB", label: "MPB Ankauf ↗", url: `https://www.mpb.com/de-de/suchen?q=${qEnc}` },
+      { portal: "Calumet", label: "Calumet Ankauf ↗", url: "https://www.calumetphoto.de/ankauf" },
+      { portal: "Rebuy", label: "Rebuy Ankauf ↗", url: `https://www.rebuy.de/verkaufen/suche?q=${qEnc}` },
+    ];
+  }
+
+  function buildEbaySoldUrl(query, minPrice, maxPrice) {
+    const p = new URLSearchParams({
+      _nkw: String(query || "").trim(),
+      LH_ItemCondition: "3000",
+      LH_Sold: "1",
+      LH_Complete: "1",
+      _sop: "13",
+      _ipg: "60",
+    });
+    if (minPrice) p.set("_udlo", String(Math.round(minPrice)));
+    if (maxPrice) p.set("_udhi", String(Math.round(maxPrice)));
+    return `https://www.ebay.de/sch/i.html?${p.toString()}`;
+  }
+
+  function parseGermanNumber(raw) {
+    let cleaned = String(raw || "").trim().replace(/\s+/g, "").replace(/,-|\.-/g, "");
+    if (cleaned.includes(".") && cleaned.includes(",")) {
+      cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+    } else if (cleaned.includes(".")) {
+      const parts = cleaned.split(".");
+      if (parts[parts.length - 1].length === 3 && parts[0].length >= 1) {
+        cleaned = parts.join("");
+      }
+    } else if (cleaned.includes(",")) {
+      cleaned = cleaned.replace(",", ".");
+    }
+    const v = parseFloat(cleaned);
+    return Number.isFinite(v) ? v : null;
+  }
+
+  function extractPriceFromText(text) {
+    const pats = [
+      /(?:VB\s*)?(\d{1,3}(?:\.\d{3})*(?:,\d{1,2}|,-)?|\d+(?:,\d{1,2}|,-)?)\s*(?:€|EUR|Euro)/i,
+      /(?:€|EUR)\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2}|,-)?|\d+(?:,\d{1,2}|,-)?)/i,
+    ];
+    for (const pat of pats) {
+      const m = text.match(pat);
+      if (m) {
+        const val = parseGermanNumber(m[1]);
+        if (val !== null && val > 0) return Math.round(val * 100) / 100;
+      }
+    }
+    return null;
+  }
+
+  function extractShutterCount(text) {
+    const m = text.match(
+      /(\d{1,3}(?:[.,]\d{3})*|\d+)\s*(k)?\s*(?:Auslösungen|Ausloesungen|Klicks|Clicks|Shutter(?:\s*Count)?|Bilder)/i
+    );
+    if (!m) return null;
+    const rawNum = m[1].replace(/[.,]/g, "");
+    let val = parseInt(rawNum, 10);
+    if (!Number.isFinite(val)) return null;
+    if (m[2] && m[2].toLowerCase() === "k") val *= 1000;
+    return val;
+  }
+
+  function parseListingText(rawText) {
+    const text = String(rawText || "").trim();
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const urlMatch = text.match(/https?:\/\/[^\s<>"']+/);
+    const url = urlMatch ? urlMatch[0] : "";
+    const low = text.toLowerCase();
+
+    let platform = "Sonstige";
+    if (low.includes("kleinanzeigen")) platform = "Kleinanzeigen";
+    else if (low.includes("mpb.com") || low.includes("mpb")) platform = "MPB";
+    else if (low.includes("ebay.")) platform = "eBay.de";
+    else if (low.includes("calumet")) platform = "Calumet";
+    else if (low.includes("dslr-forum")) platform = "DSLR-Forum";
+
+    let seller_type = "Privat";
+    if (
+      platform === "MPB" ||
+      platform === "Calumet" ||
+      ["händler", "gewährleistung", "garantie vom händler", "mwst", "rebuy"].some((k) => low.includes(k))
+    ) {
+      seller_type = "Händler";
+    }
+
+    let condition = "Sehr gut";
+    if (["wie neu", "ausgezeichnet", "neuwertig", "mint", "ovp unbenutzt"].some((k) => low.includes(k))) {
+      condition = "Wie neu";
+    } else if (["stark gebraucht", "deutliche spuren", "abgenutzt"].some((k) => low.includes(k))) {
+      condition = "Stark gebraucht";
+    } else if (/\bgut\b/.test(low) && !low.includes("sehr gut")) {
+      condition = "Gut";
+    }
+
+    const price = extractPriceFromText(text) || 0;
+    const shutter_count = extractShutterCount(text);
+    let shipping = 0;
+    const sm = low.match(/(?:\+|zzgl\.?|versand[:\s]*)\s*(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:€|eur)/);
+    if (sm && !low.includes("inkl")) shipping = parseGermanNumber(sm[1]) || 0;
+
+    let title = "Gebraucht-Angebot";
+    for (const ln of lines) {
+      if (!ln.startsWith("http")) {
+        title = ln.slice(0, 140);
+        break;
+      }
+    }
+    return { title, platform, seller_type, price, shipping: Math.round(shipping * 100) / 100, condition, shutter_count, url };
+  }
+
+  function parseEbaySoldText(rawText, minPrice, excludeKeywords = DEFAULT_SOLD_EXCLUDES, limit = 50) {
+    const lines = String(rawText || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const excludes = (excludeKeywords || DEFAULT_SOLD_EXCLUDES)
+      .split(",")
+      .map((k) => k.trim().toLowerCase())
+      .filter(Boolean);
+    const noisePrefixes = [
+      "verkauft",
+      "beendet",
+      "sofort-kaufen",
+      "preisvorschlag",
+      "gewerblich",
+      "privat",
+      "aus ",
+      "lieferung",
+      "abholung",
+      "wird in neuem fenster",
+      "neues angebot",
+      "inkl.",
+      "zzgl.",
+      "+ eur",
+      "+eur",
+      "kostenloser versand",
+      "gratis",
+      "gebote",
+    ];
+
+    const items = [];
+    let currentDate = "";
+    let pendingTitle = "";
+
+    for (const ln of lines) {
+      const low = ln.toLowerCase();
+      const dm = ln.match(/(?:Verkauft|Beendet)\s+([0-9]{1,2}\.\s*[A-Za-zäöüÄÖÜ]+\.?\s*[0-9]{4})/i);
+      if (dm) {
+        currentDate = dm[1];
+        continue;
+      }
+      if (items.length && (low.startsWith("+") || low.includes("versand") || low.includes("kostenloser versand"))) {
+        if (!low.includes("kostenlos")) {
+          const sh = extractPriceFromText(ln);
+          if (sh && sh < 80) items[items.length - 1].shipping = sh;
+        }
+        continue;
+      }
+      const price = extractPriceFromText(ln);
+      if (price !== null && !low.startsWith("+")) {
+        const stripped = ln
+          .replace(/(?:EUR|€|Euro)?\s*\d{1,3}(?:\.\d{3})*(?:,\d{1,2}|,-)?\s*(?:EUR|€|Euro)?/gi, "")
+          .replace(/^[\s\-·|]+|[\s\-·|]+$/g, "");
+        const title = stripped.length >= 5 ? stripped : pendingTitle;
+        const tLow = title.toLowerCase();
+        const excluded = !tLow || tLow.includes("shop on ebay") || excludes.some((k) => tLow.includes(k));
+        if (title && !excluded && (!minPrice || price >= Number(minPrice))) {
+          items.push({
+            title: title.slice(0, 160),
+            sold_price: price,
+            shipping: 0,
+            sold_date: currentDate,
+            url: "",
+            source: "eBay Verkauft",
+          });
+        }
+        pendingTitle = "";
+        continue;
+      }
+      if (!noisePrefixes.some((p) => low.startsWith(p)) && ln.length >= 6) {
+        pendingTitle = ln;
+      }
+    }
+    return items.slice(0, limit);
+  }
+
+  function summarizeSoldComps(comps) {
+    const prices = comps.filter((c) => c.included !== 0 && num(c.sold_price) > 0).map((c) => num(c.sold_price));
+    if (!prices.length) return { count: 0, mean: 0, median: 0, min: 0, max: 0 };
+    return {
+      count: prices.length,
+      mean: Math.round(mean(prices) * 100) / 100,
+      median: Math.round(median(prices) * 100) / 100,
+      min: Math.round(Math.min(...prices) * 100) / 100,
+      max: Math.round(Math.max(...prices) * 100) / 100,
+    };
+  }
+
+  function estimateTradeinForCondition(privatePrice, condition, category = "Kamera", isLegacy = false) {
+    if (privatePrice <= 0) {
+      return { best_price: 0, best_portal: "MPB", portals: { MPB: 0, Calumet: 0, Rebuy: 0 }, pct: 0 };
+    }
+    const baseRates = CONDITION_PORTAL_RATES[condition] || CONDITION_PORTAL_RATES["Sehr gut"];
+    const catAdj = category === "Objektiv" ? 0.02 : category === "Kamera" ? 0 : -0.04;
+    const legAdj = isLegacy ? -0.02 : 0;
+    const portals = {};
+    let bestPortal = "MPB";
+    let bestPrice = 0;
+    let bestRate = 0;
+
+    for (const [portal, rate] of Object.entries(baseRates)) {
+      const eff = Math.max(0.3, Math.min(0.88, rate + catAdj + legAdj));
+      const est = Math.round((privatePrice * eff) / 5) * 5;
+      portals[portal] = est;
+      if (est > bestPrice) {
+        bestPrice = est;
+        bestPortal = portal;
+        bestRate = eff;
+      }
+    }
+    return { best_price: bestPrice, best_portal: bestPortal, portals, pct: Math.round(bestRate * 100) };
+  }
+
+  function groupSoldStats(soldComps) {
+    const grouped = new Map();
+    for (const c of soldComps || []) {
+      if (c.included === 0) continue;
+      const p = num(c.sold_price);
+      if (c.target_type && c.target_id != null && p > 0) {
+        const key = `${c.target_type}:${c.target_id}`;
+        if (!grouped.has(key)) grouped.set(key, []);
+        grouped.get(key).push(p);
+      }
+    }
+    const out = new Map();
+    for (const [k, allPrices] of grouped.entries()) {
+      const prices = allPrices.slice(0, 50);
+      out.set(k, {
+        count: prices.length,
+        mean: Math.round(mean(prices) * 100) / 100,
+        median: Math.round(median(prices) * 100) / 100,
+        min: Math.round(Math.min(...prices) * 100) / 100,
+        max: Math.round(Math.max(...prices) * 100) / 100,
+      });
+    }
+    return out;
+  }
+
+  function findUnlockSubset(sellableItems, neededAmount) {
+    if (neededAmount <= 0) return [];
+    const candidates = sellableItems.filter((x) => x.expected_net > 0).sort((a, b) => b.expected_net - a.expected_net);
+    const n = candidates.length;
+    if (!n) return [];
+    if (n <= 16) {
+      let best = null;
+      let bestLen = 999;
+      let bestTotal = 1e12;
+      for (let mask = 1; mask < 1 << n; mask++) {
+        const subset = [];
+        let total = 0;
+        for (let i = 0; i < n; i++) {
+          if (mask & (1 << i)) {
+            subset.push(candidates[i]);
+            total += candidates[i].expected_net;
+          }
+        }
+        if (total >= neededAmount) {
+          if (subset.length < bestLen || (subset.length === bestLen && total < bestTotal)) {
+            best = subset;
+            bestLen = subset.length;
+            bestTotal = total;
+          }
+        }
+      }
+      if (best) return best;
+    }
+    const chosen = [];
+    let running = 0;
+    for (const item of candidates) {
+      chosen.push(item);
+      running += item.expected_net;
+      if (running >= neededAmount) return chosen;
+    }
+    return [];
+  }
+
+  function runFullAnalysis(store, simOpts = {}) {
+    const now = new Date();
+    const settings = store.settings;
+    const soldStatsMap = groupSoldStats(store.sold_comps);
+    const simDiscount = num(simOpts.sim_private_discount_pct, 0);
+    const simTradein = Boolean(simOpts.sim_instant_tradein);
+    const simSavings = simOpts.sim_monthly_savings != null ? num(simOpts.sim_monthly_savings) : num(settings.monthly_savings);
+
+    // 1. Inventory
+    let soldRealizedTotal = 0;
+    let listedNetTotal = 0;
+    let plannedNetTotal = 0;
+    let instantTradeinTotal = 0;
+
+    const invItems = store.inventory.map((item) => {
+      const manualPriv = num(item.estimated_private_price);
+      const soldStats = soldStatsMap.get(`inventory:${item.id}`) || { count: 0, mean: 0, median: 0, min: 0, max: 0 };
+      let privEst = 0;
+      let privateIsAuto = false;
+      let privateSource = "Kein Preis";
+      if (manualPriv > 0) {
+        privEst = manualPriv;
+        privateSource = "Manuell";
+      } else if (soldStats.count > 0) {
+        privEst = soldStats.mean;
+        privateIsAuto = true;
+        privateSource = `eBay Ø (${soldStats.count} Verkäufe)`;
+      }
+
+      const condition = item.condition || "Sehr gut";
+      const category = item.category || "Kamera";
+      const isLegacy = Boolean(item.is_legacy_model);
+      const usage = item.usage_frequency || "selten";
+      const manualTrade = num(item.estimated_tradein_price);
+
+      const privNet = Math.round(Math.max(0, privEst * Math.max(0.3, 1 + simDiscount / 100)) * 100) / 100;
+      const tradeBreakdown = estimateTradeinForCondition(privEst, condition, category, isLegacy);
+      const tradeinIsAuto = manualTrade <= 0;
+      const tradeNet = tradeinIsAuto ? tradeBreakdown.best_price : Math.round(manualTrade * 100) / 100;
+      const tradeinSource = tradeinIsAuto
+        ? privEst > 0
+          ? `Auto (${condition}: ~${tradeBreakdown.pct}% · Bester: ${tradeBreakdown.best_portal})`
+          : "Auto (Privatpreis angeben)"
+        : "Manuell (eigener Ankaufspreis)";
+
+      const diffEur = Math.round((privNet - tradeNet) * 100) / 100;
+      const diffPct = tradeNet > 0 ? Math.round((diffEur / tradeNet) * 1000) / 10 : 100;
+
+      let recommendedChannel = "Privat";
+      let channelReason = `Privatverkauf bringt +${Math.round(diffEur)} € (+${diffPct.toFixed(1)}%) Mehrerlös gegenüber Händler-Ankauf.`;
+      if (tradeNet > 0 && (diffEur < 35 || diffPct < 8)) {
+        recommendedChannel = "Ankauf";
+        channelReason = `Privatverkauf (${Math.round(privNet)} €) bringt nur ${diffEur >= 0 ? "+" : ""}${Math.round(diffEur)} € (${diffPct >= 0 ? "+" : ""}${diffPct.toFixed(1)}%) gegenüber Sofort-Ankauf — Ankauf spart Zeit, Versandrisiko & Verhandlungen.`;
+      } else if (privNet <= 0 && tradeNet > 0) {
+        recommendedChannel = "Ankauf";
+        channelReason = "Nur Ankaufspreis hinterlegt.";
+      }
+
+      const channel = item.selling_channel || "Unentschieden";
+      const status = item.status || "geplant";
+      let expectedNet = privNet;
+      let effectiveDays = num(item.expected_days_to_sell, 21);
+      if (simTradein && tradeNet > 0) {
+        expectedNet = tradeNet;
+        effectiveDays = 4;
+      } else if (channel === "Ankauf" || (channel === "Unentschieden" && recommendedChannel === "Ankauf")) {
+        expectedNet = tradeNet;
+        effectiveDays = Math.min(num(item.expected_days_to_sell, 5), 7);
+      }
+
+      const monthlyDepRate = (category === "Kamera" ? 0.012 : 0.005) + (isLegacy ? 0.008 : 0);
+      const monthlyLossEur = Math.round(privEst * monthlyDepRate * 10) / 10;
+
+      let urgencyScore = 20 + (usage === "nie" ? 40 : usage === "selten" ? 20 : 0) + (isLegacy ? 25 : 0);
+      if (status === "inseriert") urgencyScore += 10;
+      if (status === "behalten") urgencyScore = Math.max(5, urgencyScore - 35);
+      urgencyScore = Math.min(100, urgencyScore);
+
+      let daysListed = 0;
+      if (item.listed_at) {
+        const ldt = new Date(item.listed_at);
+        if (!Number.isNaN(ldt.getTime())) daysListed = Math.max(0, Math.floor((now - ldt) / 86400000));
+      }
+
+      let actionTip = "";
+      if (status === "verkauft") {
+        const sp = item.sold_price != null ? num(item.sold_price) : expectedNet;
+        soldRealizedTotal += sp;
+        actionTip = `Verkauft für ${Math.round(sp)} €.`;
+      } else if (status === "behalten") {
+        actionTip = "Im aktiven Bestand (nicht für Verkauf eingeplant).";
+      } else if (status === "inseriert") {
+        listedNetTotal += expectedNet;
+        instantTradeinTotal += tradeNet;
+        actionTip =
+          daysListed >= 14
+            ? `Seit ${daysListed} Tagen inseriert — Preis um 5–7% senken oder Ankauf (${Math.round(tradeNet)} €) prüfen.`
+            : `Aktiv inseriert (seit ${daysListed} Tagen), erwarteter Erlös ~${Math.round(expectedNet)} €.`;
+      } else {
+        plannedNetTotal += expectedNet;
+        instantTradeinTotal += tradeNet;
+        if (recommendedChannel === "Ankauf") {
+          actionTip = `Direkt an Ankauf-Portal senden → ~${Math.round(tradeNet)} € in ~4 Tagen.`;
+        } else if (urgencyScore >= 65) {
+          actionTip = `Jetzt inserieren! Wertverlust durch Warten ca. ${Math.round(monthlyLossEur)} €/Monat.`;
+        } else {
+          actionTip = `Zum Verkauf vorgemerkt (~${Math.round(expectedNet)} €).`;
+        }
+      }
+
+      return {
+        ...item,
+        manual_private_price: Math.round(manualPriv * 100) / 100,
+        resolved_private_price: Math.round(privEst * 100) / 100,
+        private_is_auto: privateIsAuto,
+        private_source: privateSource,
+        ebay_sold_stats: soldStats,
+        private_net: privNet,
+        manual_tradein_price: Math.round(manualTrade * 100) / 100,
+        tradein_net: tradeNet,
+        tradein_is_auto: tradeinIsAuto,
+        tradein_source: tradeinSource,
+        tradein_portals: tradeBreakdown.portals,
+        tradein_best_portal: tradeBreakdown.best_portal,
+        tradein_links: buildTradeinLinks(item.name),
+        ebay_sold_url: buildEbaySoldUrl(item.name),
+        expected_net: Math.round(expectedNet * 100) / 100,
+        diff_eur: diffEur,
+        diff_pct: diffPct,
+        recommended_channel: recommendedChannel,
+        channel_reason: channelReason,
+        urgency_score: urgencyScore,
+        monthly_loss_eur: monthlyLossEur,
+        effective_days_to_sell: effectiveDays,
+        days_listed: daysListed,
+        action_tip: actionTip,
+      };
+    });
+
+    // 2. Wishlist
+    const currentBudget = num(settings.current_budget);
+    const safetyBuffer = num(settings.safety_buffer);
+    const spendableNow = Math.max(0, currentBudget - safetyBuffer);
+    const pipelineTotal = Math.round((listedNetTotal + plannedNetTotal) * 100) / 100;
+    const invById = new Map(invItems.map((i) => [i.id, i]));
+    const sellableItems = invItems.filter((i) => i.status === "inseriert" || i.status === "geplant");
+
+    const saleEvents = sellableItems
+      .map((i) => ({
+        day: simTradein ? 4 : Math.max(1, (i.status === "inseriert" ? 0 : 10) + num(i.effective_days_to_sell, 14)),
+        amount: i.expected_net,
+        name: i.name,
+      }))
+      .sort((a, b) => a.day - b.day);
+
+    const simulateDay = (cumTarget) => {
+      if (spendableNow >= cumTarget) return [0, "Sofort aus vorhandenem Budget (über Puffer)"];
+      const dailySav = simSavings / 30.4375;
+      for (let day = 1; day <= 730; day++) {
+        const sales = saleEvents.filter((e) => e.day <= day).reduce((s, e) => s + e.amount, 0);
+        if (spendableNow + dailySav * day + sales >= cumTarget) {
+          const names = saleEvents.filter((e) => e.day <= day).map((e) => e.name);
+          if (names.length) {
+            return [day, `Mit Sparrate + Verkäufen (${names.slice(0, 2).join(", ")}${names.length > 2 ? "..." : ""})`];
+          }
+          return [day, "Durch laufende Sparrate erreichbar"];
+        }
+      }
+      return [null, "Mit aktueller Sparrate in >24 Monaten erreichbar"];
+    };
+
+    const obsByWish = new Map();
+    for (const l of store.listings || []) {
+      if (l.status === "verworfen" || !l.wishlist_item_id) continue;
+      const tot = num(l.price) + num(l.shipping);
+      if (tot > 0) {
+        if (!obsByWish.has(l.wishlist_item_id)) obsByWish.set(l.wishlist_item_id, []);
+        obsByWish.get(l.wishlist_item_id).push(tot);
+      }
+    }
+
+    const activeWish = [...(store.wishlist || [])]
+      .filter((w) => (w.status || "aktiv") === "aktiv")
+      .sort((a, b) => num(a.priority, 3) - num(b.priority, 3) || a.id - b.id);
+
+    let cumulativeTarget = 0;
+    const fmtDeDate = (days) => {
+      if (days === null) return "Offen";
+      const d = new Date(now.getTime() + days * 86400000);
+      return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+    };
+
+    const wishItems = activeWish.map((w) => {
+      const target = num(w.target_price);
+      const manualMarketAvg = num(w.market_avg_price);
+      const newPrice = num(w.new_price);
+      const soldStats = soldStatsMap.get(`wishlist:${w.id}`) || { count: 0, mean: 0, median: 0, min: 0, max: 0 };
+
+      let marketAvg = target;
+      let marketAvgIsAuto = true;
+      let marketAvgSource = "Auto (Zielpreis — noch keine Verkauft-Daten)";
+      if (manualMarketAvg > 0) {
+        marketAvg = manualMarketAvg;
+        marketAvgIsAuto = false;
+        marketAvgSource = "Manuell";
+      } else if (soldStats.count > 0) {
+        marketAvg = soldStats.mean;
+        marketAvgSource = `eBay Ø (${soldStats.count} Verkäufe)`;
+      } else {
+        const obs = obsByWish.get(w.id);
+        if (obs && obs.length) {
+          marketAvg = Math.round(mean(obs) * 100) / 100;
+          marketAvgSource = obs.length === 1 ? "Auto (aus 1 Angebot)" : `Auto (Ø aus ${obs.length} Angeboten)`;
+        }
+      }
+
+      const linkedIds = Array.isArray(w.linked_inventory_ids) ? w.linked_inventory_ids.map(Number) : [];
+      const linkedItems = linkedIds.map((id) => invById.get(id)).filter(Boolean);
+      const linkedOpen = linkedItems.filter((i) => i.status === "inseriert" || i.status === "geplant");
+      const linkedNet = Math.round(linkedOpen.reduce((s, i) => s + i.expected_net, 0) * 100) / 100;
+      const linkedTradein = Math.round(linkedOpen.reduce((s, i) => s + i.tradein_net, 0) * 100) / 100;
+
+      const netUpgradeCost = Math.round(Math.max(0, target - linkedNet) * 100) / 100;
+      const gapCashOnly = Math.round(Math.max(0, target - spendableNow) * 100) / 100;
+      const gapWithLinked = Math.round(Math.max(0, target - spendableNow - linkedNet) * 100) / 100;
+      const gapWithAllSales = Math.round(Math.max(0, target - spendableNow - pipelineTotal) * 100) / 100;
+
+      const monthsCashOnly = simSavings > 0 ? Math.round((gapCashOnly / simSavings) * 10) / 10 : gapCashOnly === 0 ? 0 : null;
+      const monthsWithLinked = simSavings > 0 ? Math.round((gapWithLinked / simSavings) * 10) / 10 : gapWithLinked === 0 ? 0 : null;
+
+      let standaloneDays = null;
+      let standaloneStatus = "Sparrate = 0 € (nur über weitere Verkäufe)";
+      if (gapCashOnly <= 0) {
+        standaloneDays = 0;
+        standaloneStatus = "Sofort leistbar";
+      } else if (gapWithLinked <= 0) {
+        const maxD = Math.max(7, ...linkedOpen.map((i) => (i.status === "inseriert" ? 0 : 10) + num(i.effective_days_to_sell, 14)));
+        standaloneDays = simTradein ? 4 : maxD;
+        standaloneStatus = "Sofort nach verknüpftem Verkauf";
+      } else if (simSavings > 0) {
+        standaloneDays = Math.ceil((gapWithLinked / simSavings) * 30.4375);
+        standaloneStatus = `In ca. ${monthsWithLinked.toFixed(1)} Monaten (mit verknüpftem Verkauf)`;
+      }
+
+      cumulativeTarget += target;
+      const [seqDays, seqReason] = simulateDay(cumulativeTarget);
+      const unlockSubset = findUnlockSubset(sellableItems, gapCashOnly);
+
+      return {
+        ...w,
+        manual_market_avg_price: Math.round(manualMarketAvg * 100) / 100,
+        market_avg_price: Math.round(marketAvg * 100) / 100,
+        market_avg_is_auto: marketAvgIsAuto,
+        market_avg_source: marketAvgSource,
+        ebay_sold_stats: soldStats,
+        ebay_sold_url: buildEbaySoldUrl(w.name),
+        linked_inventory_ids: linkedIds,
+        linked_items_summary: linkedItems.map((i) => ({ id: i.id, name: i.name, expected_net: i.expected_net, status: i.status })),
+        linked_net: linkedNet,
+        linked_tradein: linkedTradein,
+        net_upgrade_cost: netUpgradeCost,
+        gap_cash_only: gapCashOnly,
+        gap_with_linked: gapWithLinked,
+        gap_with_all_sales: gapWithAllSales,
+        months_cash_only: monthsCashOnly,
+        months_with_linked: monthsWithLinked,
+        standalone_days: standaloneDays,
+        standalone_date: fmtDeDate(standaloneDays),
+        standalone_status: standaloneStatus,
+        sequential_cumulative_cost: Math.round(cumulativeTarget * 100) / 100,
+        sequential_days: seqDays,
+        sequential_date: seqDays === null ? "> 24 Monate" : fmtDeDate(seqDays),
+        sequential_reason: seqReason,
+        unlock_subset: unlockSubset.map((x) => ({ id: x.id, name: x.name, expected_net: x.expected_net })),
+        savings_vs_new_pct: newPrice > 0 ? Math.round((1 - target / newPrice) * 1000) / 10 : null,
+        affordable_now: gapCashOnly <= 0,
+        affordable_with_instant_tradein: spendableNow + linkedTradein >= target,
+      };
+    });
+
+    // 3. Cashflow 12 months
+    const points = [];
+    for (let m = 0; m <= 12; m++) {
+      const dayLimit = Math.round(m * 30.4375);
+      const dt = new Date(now.getTime() + dayLimit * 86400000);
+      const label = m === 0 ? "Heute" : `${GERMAN_MONTHS[dt.getMonth() + 1].slice(0, 3)} ${String(dt.getFullYear()).slice(2)}`;
+      const salesRealized = saleEvents.filter((e) => e.day <= dayLimit).reduce((s, e) => s + e.amount, 0);
+      const cashOnly = Math.round((spendableNow + m * simSavings) * 100) / 100;
+      points.push({ month_index: m, label, cash_only: cashOnly, with_sales: Math.round((cashOnly + salesRealized) * 100) / 100 });
+    }
+    const cashflow = {
+      points,
+      milestones: wishItems.map((w) => ({
+        name: w.name,
+        priority: w.priority,
+        standalone_cost: w.target_price,
+        cumulative_cost: w.sequential_cumulative_cost,
+        sequential_date: w.sequential_date,
+      })),
+    };
+
+    // 4. Listings Analysis
+    const warrantyPct = num(settings.warranty_risk_premium_pct, 10);
+    const wishById = new Map(wishItems.map((w) => [w.id, w]));
+    const groupedPrices = new Map();
+    for (const l of store.listings || []) {
+      if (l.status === "verworfen" || l.status === "beendet") continue;
+      const tot = num(l.price) + num(l.shipping);
+      if (l.wishlist_item_id) {
+        const k = `w:${l.wishlist_item_id}`;
+        if (!groupedPrices.has(k)) groupedPrices.set(k, []);
+        groupedPrices.get(k).push(tot);
+      }
+      if (l.watch_id) {
+        const k = `q:${l.watch_id}`;
+        if (!groupedPrices.has(k)) groupedPrices.set(k, []);
+        groupedPrices.get(k).push(tot);
+      }
+    }
+
+    const analyzedListings = (store.listings || [])
+      .map((l) => {
+        const price = num(l.price);
+        const shipping = num(l.shipping);
+        const totalPrice = Math.round((price + shipping) * 100) / 100;
+        const sellerType = l.seller_type || "Privat";
+        const riskAdj = sellerType === "Privat" ? Math.round(totalPrice * (1 + warrantyPct / 100) * 100) / 100 : totalPrice;
+        const wish = wishById.get(l.wishlist_item_id);
+        const obsList = groupedPrices.get(`w:${l.wishlist_item_id}`) || groupedPrices.get(`q:${l.watch_id}`) || [totalPrice];
+        const obsMedian = Math.round(median(obsList) * 100) / 100;
+        const targetPrice = wish ? num(wish.target_price) : obsMedian;
+        const marketAvg = (wish ? num(wish.market_avg_price) : obsMedian) || obsMedian;
+        const diffTarget = Math.round((totalPrice - targetPrice) * 100) / 100;
+        const diffMarketPct = marketAvg > 0 ? Math.round(((totalPrice - marketAvg) / marketAvg) * 1000) / 10 : 0;
+
+        const priceScore = targetPrice > 0 ? Math.max(0, Math.min(55, 38 + (1 - riskAdj / targetPrice) * 115)) : 30;
+        const condMap = { "Wie neu": 20, "Sehr gut": 16, Gut: 11, "Stark gebraucht": 5 };
+        let condScore = condMap[l.condition || "Sehr gut"] ?? 14;
+        const shutter = l.shutter_count;
+        const maxShutter = wish ? wish.max_shutter_count : null;
+        let shutterWarn = false;
+        if (shutter != null) {
+          if (maxShutter && shutter > maxShutter) {
+            condScore -= 10;
+            shutterWarn = true;
+          } else if (shutter < 10000) condScore += 5;
+          else if (shutter < 25000) condScore += 3;
+        } else {
+          condScore += 2;
+        }
+        condScore = Math.max(0, Math.min(25, condScore));
+        let sellerScore = sellerType === "Händler" ? 20 : 11;
+        if (sellerType === "Privat" && totalPrice <= targetPrice * 0.92) sellerScore += 5;
+        const dealScore = Math.round(Math.max(0, Math.min(100, priceScore + condScore + sellerScore)));
+
+        const linkedNet = wish ? wish.linked_net : 0;
+        const linkedTrade = wish ? wish.linked_tradein : 0;
+        const affordableCash = spendableNow >= totalPrice;
+        const affordableLinked = spendableNow + linkedNet >= totalPrice;
+        const affordableInstant = spendableNow + linkedTrade >= totalPrice;
+        const affordablePipeline = spendableNow + pipelineTotal >= totalPrice;
+        const suggestedOffer =
+          sellerType === "Privat" && targetPrice > 0 && totalPrice > 0
+            ? Math.round(Math.max(1, Math.min(targetPrice - shipping, totalPrice * 0.92)))
+            : null;
+
+        let verdictCode = "SKIP_OR_WAIT";
+        let verdictLabel = "Abwarten / Zu teuer";
+        let verdictReason = `Risiko-bereinigt ${Math.round(riskAdj)} € (vs. Ziel ${Math.round(targetPrice)} €). Auf günstigeres Angebot warten.`;
+
+        if (["gekauft", "verworfen", "beendet"].includes(l.status)) {
+          verdictCode = "ARCHIVED";
+          verdictLabel = l.status.charAt(0).toUpperCase() + l.status.slice(1);
+          verdictReason = "Bereits abgeschlossen oder verworfen.";
+        } else if (shutterWarn) {
+          verdictLabel = "Abwarten (Auslösungen)";
+          verdictReason = `Auslösungen (${shutter.toLocaleString("de-DE")}) überschreiten dein Limit (${maxShutter.toLocaleString("de-DE")}).`;
+        } else if (totalPrice <= targetPrice && dealScore >= 65) {
+          if (affordableCash) {
+            verdictCode = "BUY_NOW";
+            verdictLabel = "Jetzt kaufen";
+            verdictReason = `${Math.round(Math.abs(diffTarget))} € unter Zielpreis (Score ${dealScore}/100) und sofort aus freiem Cash finanzierbar.`;
+          } else if (affordableInstant) {
+            verdictCode = "SELL_FIRST_THEN_BUY";
+            verdictLabel = "Erst Ankauf / Verkaufen";
+            verdictReason = `Top-Preis (${Math.round(totalPrice)} €), aber Cash reicht allein nicht. Durch Sofort-Ankauf der verknüpften Items direkt finanzierbar.`;
+          } else if (affordableLinked || affordablePipeline) {
+            const sub = findUnlockSubset(sellableItems, Math.max(0, totalPrice - spendableNow));
+            const names = sub.length ? sub.slice(0, 2).map((s) => s.name).join(", ") : "geplante Verkäufe";
+            verdictCode = "SELL_FIRST_THEN_BUY";
+            verdictLabel = "Erst verkaufen, dann kaufen";
+            verdictReason = `Preis ist stark (${diffMarketPct >= 0 ? "+" : ""}${diffMarketPct.toFixed(1)}% vs. Markt). Benötigt vorher Erlös aus: ${names}.`;
+          } else {
+            verdictCode = "WAIT_BUDGET";
+            verdictLabel = "Budget noch nicht bereit";
+            verdictReason = `Gutes Angebot, aber aktuell fehlen noch ${Math.round(totalPrice - spendableNow - pipelineTotal)} € trotz gesamter Verkaufs-Pipeline.`;
+          }
+        } else if (totalPrice <= targetPrice * 1.1 && sellerType === "Privat" && suggestedOffer) {
+          verdictCode = "NEGOTIATE";
+          verdictLabel = `Verhandeln → ${suggestedOffer} €`;
+          verdictReason =
+            diffTarget > 0
+              ? `Nur +${Math.round(diffTarget)} € über Zielpreis. Ein Gegenangebot um ${suggestedOffer} € (+ Versand) macht den Deal attraktiv.`
+              : `Preis im Zielkorridor, aber mäßiger Score (${dealScore}/100). Versuche auf ${suggestedOffer} € zu verhandeln.`;
+        } else if (sellerType === "Händler" && riskAdj <= marketAvg * 1.03) {
+          if (affordableCash || affordableLinked) {
+            verdictCode = "BUY_IF_WARRANTY";
+            verdictLabel = "Solider Händler-Preis";
+            verdictReason = "Inklusive 12 Mon. Händler-Gewährleistung risiko-bereinigt günstiger als Privatangebote ohne Garantie.";
+          } else {
+            verdictCode = "SELL_FIRST_THEN_BUY";
+            verdictLabel = "Händler-Referenz (erst verkaufen)";
+            verdictReason = "Guter Händlerpreis mit Garantie — als Benchmark merken bis Verkäufe durch sind.";
+          }
+        }
+
+        return {
+          ...l,
+          total_price: totalPrice,
+          risk_adjusted_price: riskAdj,
+          target_price: targetPrice,
+          market_avg_price: marketAvg,
+          observed_median: obsMedian,
+          diff_vs_target: diffTarget,
+          diff_vs_market_pct: diffMarketPct,
+          deal_score: dealScore,
+          suggested_offer: suggestedOffer,
+          affordable_cash: affordableCash,
+          affordable_with_linked: affordableLinked,
+          affordable_with_instant_tradein: affordableInstant,
+          verdict_code: verdictCode,
+          verdict_label: verdictLabel,
+          verdict_reason: verdictReason,
+          wishlist_name: wish ? wish.name : null,
+        };
+      })
+      .sort((a, b) => Number(a.verdict_code === "ARCHIVED") - Number(b.verdict_code === "ARCHIVED") || b.deal_score - a.deal_score);
+
+    // 5. Seasonal & Actions
+    const m = now.getMonth() + 1;
+    const seasonal = {
+      current_month: GERMAN_MONTHS[m],
+      ...SEASONAL_PROFILES[m],
+      upcoming: [1, 2, 3].map((off) => {
+        const nm = ((m - 1 + off) % 12) + 1;
+        return { month_name: GERMAN_MONTHS[nm], buy_rating: SEASONAL_PROFILES[nm].buy_rating, sell_rating: SEASONAL_PROFILES[nm].sell_rating };
+      }),
+    };
+
+    const actions = [];
+    for (const l of analyzedListings) {
+      if (l.verdict_code === "BUY_NOW") {
+        actions.push({
+          type: "buy",
+          priority: 1,
+          badge: "JETZT KAUFEN",
+          title: `${l.title} für ${Math.round(l.total_price)} € (${l.platform})`,
+          detail: l.verdict_reason,
+          impact_eur: Math.round(l.market_avg_price - l.total_price),
+        });
+      }
+    }
+    for (const it of invItems) {
+      if (it.status === "geplant" || it.status === "inseriert") {
+        if (it.recommended_channel === "Ankauf" && it.status === "geplant") {
+          actions.push({
+            type: "sell_fast",
+            priority: 2,
+            badge: "SOFORT-ANKAUF",
+            title: `${it.name} direkt an Ankauf geben (~${Math.round(it.tradein_net)} €)`,
+            detail: it.channel_reason,
+            impact_eur: Math.round(it.tradein_net),
+          });
+        } else if (it.status === "geplant" && it.urgency_score >= 60) {
+          actions.push({
+            type: "sell_now",
+            priority: 2,
+            badge: "JETZT INSERIEREN",
+            title: `${it.name} inserieren (~${Math.round(it.expected_net)} €)`,
+            detail: `Ungenutzt/Auslaufmodell: ca. ${Math.round(it.monthly_loss_eur)} €/Monat Wertverlust bei Warten.`,
+            impact_eur: Math.round(it.expected_net),
+          });
+        } else if (it.status === "inseriert" && it.days_listed >= 14) {
+          actions.push({
+            type: "price_adjust",
+            priority: 3,
+            badge: "PREIS PRÜFEN",
+            title: `${it.name} seit ${it.days_listed} Tagen online`,
+            detail: it.action_tip,
+            impact_eur: Math.round(it.expected_net),
+          });
+        }
+      }
+    }
+    const waitingDeal = analyzedListings.find((l) => l.verdict_code === "SELL_FIRST_THEN_BUY");
+    if (waitingDeal) {
+      actions.push({
+        type: "sequence",
+        priority: 2,
+        badge: "REIHENFOLGE",
+        title: `Deal wartet auf Verkauf: ${waitingDeal.title} (${Math.round(waitingDeal.total_price)} €)`,
+        detail: waitingDeal.verdict_reason,
+        impact_eur: Math.round(waitingDeal.market_avg_price - waitingDeal.total_price),
+      });
+    }
+    if (wishItems.length && !wishItems[0].affordable_now && wishItems[0].unlock_subset.length) {
+      const names = wishItems[0].unlock_subset.map((x) => x.name).join(" + ");
+      actions.push({
+        type: "unlock",
+        priority: 3,
+        badge: "UNLOCK-PFAD",
+        title: `${wishItems[0].name} sofort freischalten`,
+        detail: `Verkaufe ${names} → deckt die fehlenden ${Math.round(wishItems[0].gap_cash_only)} € direkt ab.`,
+        impact_eur: Math.round(wishItems[0].gap_cash_only),
+      });
+    }
+    actions.push({
+      type: "seasonal",
+      priority: 4,
+      badge: `SAISON (${seasonal.current_month.toUpperCase()})`,
+      title: `Kauf-Timing: ${seasonal.buy_rating} · Verkauf-Timing: ${seasonal.sell_rating}`,
+      detail: `Kaufen: ${seasonal.buy_note} Verkaufen: ${seasonal.sell_note}`,
+      impact_eur: 0,
+    });
+    actions.sort((a, b) => a.priority - b.priority);
+
+    const watches = (store.watches || []).map((w) => ({
+      ...w,
+      platform_links: buildPlatformLinks(w.query, w.min_price, w.max_price),
+    }));
+
+    return {
+      generated_at: isoNow(),
+      settings,
+      watches,
+      price_history: store.price_history || [],
+      alerts: (store.alerts || []).slice(0, 40),
+      sold_comps: store.sold_comps || [],
+      unread_alerts: (store.alerts || []).filter((a) => !a.is_read).length,
+      budget: {
+        current_budget: Math.round(currentBudget * 100) / 100,
+        safety_buffer: Math.round(safetyBuffer * 100) / 100,
+        spendable_now: Math.round(spendableNow * 100) / 100,
+        monthly_savings: Math.round(simSavings * 100) / 100,
+        pipeline_listed_net: Math.round(listedNetTotal * 100) / 100,
+        pipeline_planned_net: Math.round(plannedNetTotal * 100) / 100,
+        pipeline_total: pipelineTotal,
+        instant_tradein_total: Math.round(instantTradeinTotal * 100) / 100,
+        sold_realized_total: Math.round(soldRealizedTotal * 100) / 100,
+        total_potential_spendable: Math.round((spendableNow + pipelineTotal) * 100) / 100,
+      },
+      inventory: invItems,
+      wishlist: wishItems,
+      cashflow,
+      listings: analyzedListings,
+      seasonal,
+      actions,
+    };
+  }
+
+  function localApi(rawUrl, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
+    const body = options.body ? JSON.parse(options.body) : {};
+    const urlObj = new URL(rawUrl, "http://localhost");
+    const path = urlObj.pathname.replace(/^\./, "");
+    const store = loadStore();
+    const nextId = () => {
+      store.nextId = (store.nextId || 100) + 1;
+      return store.nextId;
+    };
+
+    if (method === "GET" && path === "/api/dashboard") {
+      const qs = urlObj.searchParams;
+      return runFullAnalysis(store, {
+        sim_monthly_savings: qs.get("sim_monthly_savings") !== null && qs.get("sim_monthly_savings") !== "" ? num(qs.get("sim_monthly_savings")) : null,
+        sim_private_discount_pct: num(qs.get("sim_private_discount_pct"), 0),
+        sim_instant_tradein: qs.get("sim_instant_tradein") === "true",
+      });
+    }
+
+    if (method === "GET" && path === "/api/export") {
+      return {
+        exported_at: isoNow(),
+        settings: store.settings,
+        inventory: store.inventory,
+        wishlist: store.wishlist,
+        watches: store.watches,
+        listings: store.listings,
+        sold_comps: store.sold_comps || [],
+        price_history: store.price_history || [],
+      };
+    }
+
+    if (method === "POST" && path === "/api/import") {
+      const imported = {
+        nextId: 1000,
+        settings: { ...DEFAULT_SETTINGS, ...(body.settings || {}), is_demo: false },
+        inventory: Array.isArray(body.inventory) ? body.inventory : [],
+        wishlist: (Array.isArray(body.wishlist) ? body.wishlist : []).map((w) => ({
+          ...w,
+          linked_inventory_ids:
+            typeof w.linked_inventory_ids === "string"
+              ? JSON.parse(w.linked_inventory_ids || "[]")
+              : w.linked_inventory_ids || [],
+        })),
+        watches: Array.isArray(body.watches) ? body.watches : [],
+        listings: Array.isArray(body.listings) ? body.listings : [],
+        sold_comps: Array.isArray(body.sold_comps) ? body.sold_comps : [],
+        price_history: Array.isArray(body.price_history) ? body.price_history : [],
+        alerts: Array.isArray(body.alerts) ? body.alerts : [],
+      };
+      saveStore(imported);
+      return { ok: true };
+    }
+
+    if (method === "POST" && path === "/api/parse-listing") {
+      return parseListingText(body.text || "");
+    }
+
+    if (method === "POST" && path === "/api/settings") {
+      store.settings = { ...store.settings, ...body };
+      saveStore(store);
+      return store.settings;
+    }
+
+    if (method === "POST" && path === "/api/demo/clear") {
+      store.inventory = [];
+      store.wishlist = [];
+      store.watches = [];
+      store.listings = [];
+      store.price_history = [];
+      store.sold_comps = [];
+      store.alerts = [];
+      store.settings = { ...store.settings, is_demo: false, current_budget: 0 };
+      saveStore(store);
+      return { ok: true };
+    }
+
+    if (method === "POST" && path === "/api/demo/reset") {
+      const demo = createDemoStore();
+      saveStore(demo);
+      return { ok: true };
+    }
+
+    if (method === "POST" && path === "/api/inventory") {
+      const id = nextId();
+      const status = body.status || "geplant";
+      store.inventory.unshift({
+        id,
+        name: body.name || "Unbenannt",
+        brand: body.brand || "",
+        category: body.category || "Kamera",
+        condition: body.condition || "Sehr gut",
+        purchase_price: num(body.purchase_price),
+        estimated_private_price: num(body.estimated_private_price),
+        estimated_tradein_price: num(body.estimated_tradein_price),
+        sold_price: body.sold_price !== "" && body.sold_price != null ? num(body.sold_price) : null,
+        selling_channel: body.selling_channel || "Unentschieden",
+        status,
+        usage_frequency: body.usage_frequency || "selten",
+        is_legacy_model: body.is_legacy_model ? 1 : 0,
+        expected_days_to_sell: num(body.expected_days_to_sell, 21),
+        listed_at: status === "inseriert" ? isoNow() : null,
+        sold_at: status === "verkauft" ? isoNow() : null,
+        notes: body.notes || "",
+        created_at: isoNow(),
+      });
+      saveStore(store);
+      return { id };
+    }
+
+    if (method === "POST" && path === "/api/wishlist") {
+      const id = nextId();
+      store.wishlist.push({
+        id,
+        name: body.name || "Wunsch-Gear",
+        brand: body.brand || "",
+        category: body.category || "Kamera",
+        priority: num(body.priority, 2),
+        target_price: num(body.target_price),
+        market_avg_price: num(body.market_avg_price),
+        new_price: num(body.new_price),
+        preferred_condition: body.preferred_condition || "Sehr gut",
+        max_shutter_count: body.max_shutter_count !== "" && body.max_shutter_count != null ? num(body.max_shutter_count) : null,
+        linked_inventory_ids: Array.isArray(body.linked_inventory_ids) ? body.linked_inventory_ids.map(Number) : [],
+        status: body.status || "aktiv",
+        notes: body.notes || "",
+        created_at: isoNow(),
+      });
+      if (body.auto_create_watch !== false) {
+        store.watches.unshift({
+          id: nextId(),
+          wishlist_item_id: id,
+          query: body.name || "",
+          platform: "Alle",
+          feed_url: "",
+          max_price: num(body.target_price) * 1.05,
+          min_price: Math.max(50, num(body.target_price) * 0.5),
+          exclude_keywords: "defekt, bastler, ovp, karton",
+          active: 1,
+          last_status: "neu",
+          last_message: "Suchprofil bereit (1-Klick-Links nutzen)",
+          created_at: isoNow(),
+        });
+      }
+      saveStore(store);
+      return { id };
+    }
+
+    if (method === "POST" && path === "/api/watches") {
+      const id = nextId();
+      store.watches.unshift({
+        id,
+        wishlist_item_id: body.wishlist_item_id ? num(body.wishlist_item_id) : null,
+        query: String(body.query || "").trim(),
+        platform: body.platform || "Alle",
+        feed_url: String(body.feed_url || "").trim(),
+        max_price: body.max_price !== "" && body.max_price != null ? num(body.max_price) : null,
+        min_price: num(body.min_price, 50),
+        exclude_keywords: body.exclude_keywords || "defekt, bastler, ovp, karton",
+        active: body.active !== false ? 1 : 0,
+        last_status: "manual",
+        last_message: "1-Klick-Suchlinks bereit",
+        created_at: isoNow(),
+      });
+      saveStore(store);
+      return { id };
+    }
+
+    if (method === "POST" && (path === "/api/watches/check-all" || /^\/api\/watches\/\d+\/check$/.test(path))) {
+      return {
+        ok: true,
+        checked: store.watches.length,
+        message: "Auf GitHub Pages bitte 1-Klick-Suchlinks oder Quick-Import nutzen (Feed-Abruf erfordert lokalen Python-Server).",
+      };
+    }
+
+    if (method === "POST" && path === "/api/listings") {
+      const id = nextId();
+      const wish = store.wishlist.find((w) => w.id === num(body.wishlist_item_id));
+      const total = num(body.price) + num(body.shipping);
+      const isAlert = wish && total <= num(wish.target_price) ? 1 : 0;
+      store.listings.unshift({
+        id,
+        watch_id: body.watch_id ? num(body.watch_id) : null,
+        wishlist_item_id: body.wishlist_item_id ? num(body.wishlist_item_id) : null,
+        title: String(body.title || "Angebot").trim(),
+        platform: body.platform || "Kleinanzeigen",
+        seller_type: body.seller_type || (["MPB", "Calumet"].includes(body.platform) ? "Händler" : "Privat"),
+        price: num(body.price),
+        shipping: num(body.shipping),
+        condition: body.condition || "Sehr gut",
+        shutter_count: body.shutter_count ? num(body.shutter_count) : null,
+        location: body.location || "",
+        url: body.url || "",
+        status: body.status || "neu",
+        is_alert: isAlert,
+        notes: body.notes || "",
+        first_seen_at: isoNow(),
+        last_seen_at: isoNow(),
+      });
+      store.price_history.push({
+        id: nextId(),
+        listing_id: id,
+        wishlist_item_id: body.wishlist_item_id ? num(body.wishlist_item_id) : null,
+        watch_id: body.watch_id ? num(body.watch_id) : null,
+        price: num(body.price),
+        source: body.platform || "Kleinanzeigen",
+        recorded_at: isoNow(),
+      });
+      if (isAlert) {
+        store.alerts.unshift({
+          id: nextId(),
+          type: "new_deal",
+          title: `Zielpreis-Treffer: ${body.title} (${Math.round(total)} €)`,
+          message: `Neues Angebot auf ${body.platform || "Kleinanzeigen"} innerhalb deines Zielpreises.`,
+          related_id: id,
+          is_read: 0,
+          created_at: isoNow(),
+        });
+      }
+      saveStore(store);
+      return { id, created: true };
+    }
+
+    if (method === "POST" && path === "/api/ebay-sold/import") {
+      const targetType = body.target_type || "wishlist";
+      const targetId = body.target_id != null ? num(body.target_id) : null;
+      const parsedItems = parseEbaySoldText(body.text || "", body.min_price, body.exclude_keywords);
+      if (body.replace_existing && targetId !== null && parsedItems.length) {
+        store.sold_comps = (store.sold_comps || []).filter(
+          (c) => !(c.target_type === targetType && c.target_id === targetId)
+        );
+      }
+      for (const it of parsedItems) {
+        store.sold_comps.unshift({
+          id: nextId(),
+          target_type: targetType,
+          target_id: targetId,
+          query: body.query || "eBay Verkauft Import",
+          ...it,
+          included: 1,
+          created_at: isoNow(),
+        });
+      }
+      saveStore(store);
+      return { ok: true, count: parsedItems.length, stats: summarizeSoldComps(parsedItems), items: parsedItems };
+    }
+
+    if (method === "POST" && path === "/api/alerts/read-all") {
+      store.alerts.forEach((a) => { a.is_read = 1; });
+      saveStore(store);
+      return { ok: true };
+    }
+
+    const match = path.match(/^\/api\/([a-z-]+)\/(\d+)$/);
+    if (match) {
+      const [, resource, idStr] = match;
+      const id = Number(idStr);
+      const colMap = {
+        inventory: "inventory",
+        wishlist: "wishlist",
+        watches: "watches",
+        listings: "listings",
+        alerts: "alerts",
+        "sold-comps": "sold_comps",
+      };
+      const key = colMap[resource];
+      if (!key) throw new Error("Unbekannte Ressource");
+
+      if (method === "DELETE") {
+        store[key] = (store[key] || []).filter((x) => x.id !== id);
+        saveStore(store);
+        return { ok: true };
+      }
+
+      if (method === "PUT" || method === "PATCH") {
+        const idx = (store[key] || []).findIndex((x) => x.id === id);
+        if (idx === -1) throw new Error("Nicht gefunden");
+        const existing = store[key][idx];
+
+        if (resource === "inventory") {
+          const newStatus = body.status || existing.status;
+          const soldPrice = body.sold_price !== "" && body.sold_price != null ? num(body.sold_price) : existing.sold_price;
+          store.inventory[idx] = {
+            ...existing,
+            ...body,
+            purchase_price: num(body.purchase_price ?? existing.purchase_price),
+            estimated_private_price: num("estimated_private_price" in body ? body.estimated_private_price : existing.estimated_private_price),
+            estimated_tradein_price: num("estimated_tradein_price" in body ? body.estimated_tradein_price : existing.estimated_tradein_price),
+            sold_price: soldPrice,
+            is_legacy_model: ("is_legacy_model" in body ? body.is_legacy_model : existing.is_legacy_model) ? 1 : 0,
+            expected_days_to_sell: num(body.expected_days_to_sell ?? existing.expected_days_to_sell, 21),
+            listed_at: newStatus === "inseriert" && !existing.listed_at ? isoNow() : existing.listed_at,
+            sold_at: newStatus === "verkauft" && !existing.sold_at ? isoNow() : existing.sold_at,
+          };
+          if (body.add_to_budget && newStatus === "verkauft" && soldPrice) {
+            store.settings.current_budget = Math.round((num(store.settings.current_budget) + soldPrice) * 100) / 100;
+          }
+        } else if (resource === "wishlist") {
+          const newStatus = body.status || existing.status;
+          const purchasedPrice = body.purchased_price !== "" && body.purchased_price != null ? num(body.purchased_price) : existing.purchased_price;
+          store.wishlist[idx] = {
+            ...existing,
+            ...body,
+            priority: num(body.priority ?? existing.priority, 2),
+            target_price: num(body.target_price ?? existing.target_price),
+            market_avg_price: num("market_avg_price" in body ? body.market_avg_price : existing.market_avg_price),
+            new_price: num(body.new_price ?? existing.new_price),
+            max_shutter_count:
+              "max_shutter_count" in body
+                ? body.max_shutter_count !== "" && body.max_shutter_count != null
+                  ? num(body.max_shutter_count)
+                  : null
+                : existing.max_shutter_count,
+            purchased_price: purchasedPrice,
+            purchased_at: newStatus === "gekauft" && !existing.purchased_at ? isoNow() : existing.purchased_at,
+          };
+          if (body.deduct_from_budget && newStatus === "gekauft" && purchasedPrice) {
+            store.settings.current_budget = Math.max(0, Math.round((num(store.settings.current_budget) - purchasedPrice) * 100) / 100);
+          }
+        } else if (resource === "listings") {
+          const newPrice = num(body.price ?? existing.price);
+          const oldPrice = num(existing.price);
+          store.listings[idx] = { ...existing, ...body, price: newPrice, shipping: num(body.shipping ?? existing.shipping), last_seen_at: isoNow() };
+          if (Math.abs(newPrice - oldPrice) >= 1) {
+            store.price_history.push({
+              id: nextId(),
+              listing_id: id,
+              wishlist_item_id: existing.wishlist_item_id,
+              watch_id: existing.watch_id,
+              price: newPrice,
+              source: body.platform || existing.platform,
+              recorded_at: isoNow(),
+            });
+            if (newPrice < oldPrice) {
+              store.alerts.unshift({
+                id: nextId(),
+                type: "price_drop",
+                title: `Preissturz (-${Math.round(oldPrice - newPrice)} €): ${existing.title}`,
+                message: `Preis aktualisiert von ${Math.round(oldPrice)} € auf ${Math.round(newPrice)} €.`,
+                related_id: id,
+                is_read: 0,
+                created_at: isoNow(),
+              });
+            }
+          }
+        } else if (resource === "sold-comps") {
+          store.sold_comps[idx] = { ...existing, included: body.included ? 1 : 0 };
+        } else {
+          store[key][idx] = { ...existing, ...body };
+        }
+        saveStore(store);
+        return { ok: true };
+      }
+    }
+
+    throw new Error(`Endpoint nicht unterstützt: ${method} ${path}`);
+  }
+
+  global.GearRadarLocalApi = localApi;
+})(typeof window !== "undefined" ? window : globalThis);

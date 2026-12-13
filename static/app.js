@@ -1,0 +1,1662 @@
+/* GearRadar Frontend Controller */
+
+const state = {
+  dashboard: null,
+  activeTab: "dashboard",
+  useLocalEngine: null,
+  sim: {
+    monthly_savings: null,
+    private_discount_pct: 0,
+    instant_tradein: false,
+  },
+  selectedChartWishId: null,
+};
+
+const eur = (val) => {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return "–";
+  return new Intl.NumberFormat("de-DE", {
+    style: "currency",
+    currency: "EUR",
+    maximumFractionDigits: 0,
+  }).format(Number(val));
+};
+
+const esc = (str) => {
+  if (str === null || str === undefined) return "";
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+};
+
+const fmtDate = (iso) => {
+  if (!iso) return "–";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+};
+
+function toast(msg) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = msg;
+  document.getElementById("toast-container").appendChild(el);
+  setTimeout(() => el.remove(), 3600);
+}
+
+async function detectBackendMode() {
+  if (state.useLocalEngine !== null) return state.useLocalEngine;
+  if (window.location.hostname.endsWith("github.io") || window.location.protocol === "file:") {
+    state.useLocalEngine = true;
+    return true;
+  }
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 700);
+    const res = await fetch("./api/health", { signal: ctrl.signal });
+    clearTimeout(t);
+    state.useLocalEngine = !res.ok;
+  } catch (_) {
+    state.useLocalEngine = true;
+  }
+  return state.useLocalEngine;
+}
+
+async function api(url, options = {}) {
+  const isLocal = await detectBackendMode();
+  if (isLocal && typeof window.GearRadarLocalApi === "function") {
+    return window.GearRadarLocalApi(url, options);
+  }
+  const relUrl = url.startsWith("/") ? `.${url}` : url;
+  const res = await fetch(relUrl, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+function switchTab(tabId) {
+  state.activeTab = tabId;
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tabId);
+  });
+  document.querySelectorAll(".tab-content").forEach((c) => {
+    c.classList.toggle("active", c.id === `tab-${tabId}`);
+  });
+}
+
+async function loadDashboard() {
+  const params = new URLSearchParams();
+  if (state.sim.monthly_savings !== null) {
+    params.set("sim_monthly_savings", String(state.sim.monthly_savings));
+  }
+  if (state.sim.private_discount_pct !== 0) {
+    params.set("sim_private_discount_pct", String(state.sim.private_discount_pct));
+  }
+  if (state.sim.instant_tradein) {
+    params.set("sim_instant_tradein", "true");
+  }
+  const data = await api(`/api/dashboard?${params.toString()}`);
+  state.dashboard = data;
+  if (state.sim.monthly_savings === null) {
+    state.sim.monthly_savings = data.settings.monthly_savings;
+  }
+  renderAll();
+}
+
+function renderAll() {
+  const d = state.dashboard;
+  if (!d) return;
+
+  // Demo banner & alert badge
+  document.getElementById("demo-banner").classList.toggle("hidden", !d.settings.is_demo);
+  const storageBadge = document.getElementById("storage-mode-badge");
+  if (storageBadge) {
+    storageBadge.textContent = state.useLocalEngine ? "☁️ Browser-Speicher" : "🖥️ Lokaler Server";
+  }
+  const alertBadge = document.getElementById("alert-count");
+  alertBadge.textContent = String(d.unread_alerts || 0);
+  alertBadge.classList.toggle("hidden", !d.unread_alerts);
+
+  // Sync simulator sliders
+  const simSav = document.getElementById("sim-savings");
+  simSav.value = String(state.sim.monthly_savings ?? d.settings.monthly_savings);
+  document.getElementById("sim-savings-val").textContent = `${simSav.value} €`;
+
+  const simDisc = document.getElementById("sim-discount");
+  simDisc.value = String(state.sim.private_discount_pct);
+  document.getElementById("sim-discount-val").textContent = `${simDisc.value > 0 ? "+" : ""}${simDisc.value} %`;
+  document.getElementById("sim-tradein").checked = state.sim.instant_tradein;
+
+  renderKpis(d);
+  renderCashflowChart(d.cashflow);
+  renderActions(d.actions);
+  renderSeasonal(d.seasonal);
+  renderTopDealsPreview(d.listings);
+  renderWishlist(d.wishlist);
+  renderInventory(d.inventory, d.budget);
+  renderWatches(d.watches);
+  renderPriceHistorySelector(d.wishlist, d.price_history);
+  renderListings(d.listings);
+  renderSettingsForm(d.settings);
+}
+
+function renderKpis(d) {
+  const b = d.budget;
+  const firstWish = d.wishlist[0];
+  const topListing = d.listings.find((l) => l.verdict_code !== "ARCHIVED");
+
+  const nextMilestoneVal = firstWish
+    ? firstWish.affordable_now
+      ? "Sofort kaufbar!"
+      : firstWish.sequential_date
+    : "Keine Ziele";
+
+  const nextMilestoneSub = firstWish
+    ? `${esc(firstWish.name)} (${eur(firstWish.target_price)}) · ${
+        firstWish.linked_net > 0 ? `Aufpreis ${eur(firstWish.net_upgrade_cost)}` : "Ohne Gegenverkauf"
+      }`
+    : "Lege ein Wunsch-Gear an";
+
+  const kpis = [
+    {
+      label: "Freies Budget (über Puffer)",
+      value: eur(b.spendable_now),
+      sub: `Cash ${eur(b.current_budget)} minus ${eur(b.safety_buffer)} Puffer`,
+      accent: "var(--green)",
+    },
+    {
+      label: "Verkaufs-Pipeline",
+      value: eur(b.pipeline_total),
+      sub: `Inseriert ${eur(b.pipeline_listed_net)} · Geplant ${eur(b.pipeline_planned_net)} (Ankauf: ${eur(b.instant_tradein_total)})`,
+      accent: "var(--cyan)",
+    },
+    {
+      label: "Nächster Kauf-Zeitpunkt",
+      value: nextMilestoneVal,
+      sub: nextMilestoneSub,
+      accent: "var(--amber)",
+    },
+    {
+      label: "Bester Markt-Treffer",
+      value: topListing ? `Score ${topListing.deal_score}/100` : "–",
+      sub: topListing
+        ? `${esc(topListing.title.slice(0, 38))}… (${eur(topListing.total_price)})`
+        : "Noch keine aktiven Angebote",
+      accent: "var(--indigo)",
+    },
+  ];
+
+  document.getElementById("kpi-grid").innerHTML = kpis
+    .map(
+      (k) => `
+      <div class="kpi-card">
+        <div class="kpi-label">${k.label}</div>
+        <div class="kpi-value" style="color:${k.accent}">${k.value}</div>
+        <div class="kpi-sub">${k.sub}</div>
+      </div>`
+    )
+    .join("");
+}
+
+function renderCashflowChart(cashflow) {
+  const wrap = document.getElementById("cashflow-chart");
+  const pts = cashflow.points || [];
+  if (!pts.length) {
+    wrap.innerHTML = `<p class="muted">Keine Prognosedaten.</p>`;
+    return;
+  }
+
+  const w = 640;
+  const h = 255;
+  const pad = { top: 20, right: 20, bottom: 34, left: 60 };
+  const iw = w - pad.left - pad.right;
+  const ih = h - pad.top - pad.bottom;
+
+  const maxLine = Math.max(
+    1000,
+    ...pts.map((p) => p.with_sales),
+    ...(cashflow.milestones || []).map((m) => m.cumulative_cost)
+  );
+  const yMax = Math.ceil(maxLine / 500) * 500;
+
+  const xAt = (idx) => pad.left + (idx / Math.max(1, pts.length - 1)) * iw;
+  const yAt = (val) => pad.top + ih - (Math.min(yMax, Math.max(0, val)) / yMax) * ih;
+
+  const polyWithSales = pts.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.with_sales).toFixed(1)}`).join(" ");
+  const polyCashOnly = pts.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.cash_only).toFixed(1)}`).join(" ");
+
+  let gridHtml = "";
+  for (let s = 0; s <= 4; s++) {
+    const val = (yMax / 4) * s;
+    const y = yAt(val);
+    gridHtml += `<line x1="${pad.left}" y1="${y}" x2="${w - pad.right}" y2="${y}" stroke="#252d3d" stroke-dasharray="3 3" />`;
+    gridHtml += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" fill="#8b98b0" font-size="11">${Math.round(val)}€</text>`;
+  }
+
+  let xLabels = "";
+  pts.forEach((p, i) => {
+    if (i % 2 === 0 || i === pts.length - 1) {
+      xLabels += `<text x="${xAt(i)}" y="${h - 10}" text-anchor="middle" fill="#8b98b0" font-size="11">${esc(p.label)}</text>`;
+    }
+  });
+
+  let milestoneLines = "";
+  (cashflow.milestones || []).slice(0, 4).forEach((m) => {
+    const y = yAt(m.cumulative_cost);
+    milestoneLines += `
+      <line x1="${pad.left}" y1="${y}" x2="${w - pad.right}" y2="${y}" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="5 4" opacity="0.8" />
+      <text x="${w - pad.right - 4}" y="${y - 4}" text-anchor="end" fill="#fbbf24" font-size="10.5" font-weight="600">
+        #${m.priority} ${esc(m.name.slice(0, 26))} (${Math.round(m.cumulative_cost)}€)
+      </text>
+    `;
+  });
+
+  const dotsWithSales = pts
+    .map(
+      (p, i) =>
+        `<circle cx="${xAt(i)}" cy="${yAt(p.with_sales)}" r="3.5" fill="#06b6d4"><title>${esc(p.label)}: ${eur(p.with_sales)} (inkl. Verkäufe)</title></circle>`
+    )
+    .join("");
+
+  wrap.innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}">
+      ${gridHtml}
+      ${milestoneLines}
+      <polyline fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="4 3" points="${polyCashOnly}" />
+      <polyline fill="none" stroke="#06b6d4" stroke-width="3" points="${polyWithSales}" />
+      ${dotsWithSales}
+      ${xLabels}
+    </svg>
+  `;
+}
+
+function renderActions(actions) {
+  const el = document.getElementById("action-list");
+  if (!actions || !actions.length) {
+    el.innerHTML = `<p class="muted">Füge Bestand oder Wunsch-Gear hinzu, um Empfehlungen zu erhalten.</p>`;
+    return;
+  }
+  const badgeClass = (type) => {
+    if (type === "buy") return "badge-green";
+    if (type === "sell_fast" || type === "sell_now") return "badge-amber";
+    if (type === "sequence" || type === "unlock") return "badge-cyan";
+    return "badge-muted";
+  };
+
+  el.innerHTML = actions
+    .slice(0, 6)
+    .map(
+      (a) => `
+      <div class="action-item">
+        <div class="action-item-top">
+          <span class="badge ${badgeClass(a.type)}">${esc(a.badge)}</span>
+          ${a.impact_eur > 0 ? `<span class="muted">Effekt: ~${eur(a.impact_eur)}</span>` : ""}
+        </div>
+        <div class="action-title">${esc(a.title)}</div>
+        <div class="muted">${esc(a.detail)}</div>
+      </div>`
+    )
+    .join("");
+}
+
+function renderSeasonal(s) {
+  const ratingBadge = (r) => {
+    if (r === "Sehr gut") return "badge-green";
+    if (r === "Gut") return "badge-cyan";
+    if (r === "Mittel") return "badge-amber";
+    return "badge-danger";
+  };
+  document.getElementById("seasonal-card").innerHTML = `
+    <div class="card-header">
+      <div>
+        <h2>🗓️ Saison-Timing (${esc(s.current_month)})</h2>
+        <p class="muted">Typische Gebrauchtmarkt-Nachfrage im DACH-Raum.</p>
+      </div>
+    </div>
+    <div class="meta-grid" style="border-top:none; padding-top:0;">
+      <div class="meta-cell">
+        <label>Kaufen jetzt</label>
+        <span class="badge ${ratingBadge(s.buy_rating)}">${esc(s.buy_rating)}</span>
+        <p class="muted" style="margin-top:6px;">${esc(s.buy_note)}</p>
+      </div>
+      <div class="meta-cell">
+        <label>Verkaufen jetzt</label>
+        <span class="badge ${ratingBadge(s.sell_rating)}">${esc(s.sell_rating)}</span>
+        <p class="muted" style="margin-top:6px;">${esc(s.sell_note)}</p>
+      </div>
+    </div>
+    <div class="seasonal-upcoming">
+      ${s.upcoming
+        .map(
+          (u) => `
+        <div class="seasonal-box">
+          <strong>${esc(u.month_name)}</strong><br/>
+          <span class="muted">Kauf:</span> ${esc(u.buy_rating)}<br/>
+          <span class="muted">Verkauf:</span> ${esc(u.sell_rating)}
+        </div>`
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+function renderTopDealsPreview(listings) {
+  const el = document.getElementById("top-deals-preview");
+  const active = listings.filter((l) => l.verdict_code !== "ARCHIVED").slice(0, 4);
+  if (!active.length) {
+    el.innerHTML = `<p class="muted">Noch keine Angebote im Markt-Monitor erfasst.</p>`;
+    return;
+  }
+  el.innerHTML = active
+    .map(
+      (l) => `
+      <div class="action-item" style="margin-bottom:8px;">
+        <div class="action-item-top">
+          <strong>${esc(l.title)}</strong>
+          <span class="score-pill ${l.deal_score >= 70 ? "score-high" : l.deal_score >= 50 ? "score-mid" : "score-low"}">${l.deal_score}</span>
+        </div>
+        <div class="item-footer">
+          <span>${esc(l.platform)} (${esc(l.seller_type)}) · <strong>${eur(l.total_price)}</strong></span>
+          <span class="badge ${verdictBadgeClass(l.verdict_code)}">${esc(l.verdict_label)}</span>
+        </div>
+      </div>`
+    )
+    .join("");
+}
+
+function verdictBadgeClass(code) {
+  if (code === "BUY_NOW" || code === "BUY_IF_WARRANTY") return "badge-green";
+  if (code === "SELL_FIRST_THEN_BUY") return "badge-cyan";
+  if (code === "NEGOTIATE" || code === "WAIT_BUDGET") return "badge-amber";
+  if (code === "SKIP_OR_WAIT") return "badge-danger";
+  return "badge-muted";
+}
+
+function renderWishlist(wishlist) {
+  const el = document.getElementById("wishlist-container");
+  if (!wishlist.length) {
+    el.innerHTML = `<div class="card"><p class="muted">Noch kein Wunsch-Gear angelegt. Klicke oben auf "+ Wunsch-Gear".</p></div>`;
+    return;
+  }
+
+  el.innerHTML = wishlist
+    .map((w) => {
+      const linkedHtml = w.linked_items_summary.length
+        ? w.linked_items_summary.map((i) => `${esc(i.name)} (~${eur(i.expected_net)})`).join(", ")
+        : "Keine Gegenfinanzierung verknüpft";
+
+      const unlockHtml =
+        !w.affordable_now && w.unlock_subset.length
+          ? `<span class="badge badge-cyan">⚡ Sofort freischaltbar durch: ${w.unlock_subset
+              .map((u) => `${esc(u.name)} (${eur(u.expected_net)})`)
+              .join(" + ")}</span>`
+          : w.affordable_now
+          ? `<span class="badge badge-green">✅ Budget heute ausreichend!</span>`
+          : `<span class="badge badge-muted">Benötigt zusätzliche Sparrate</span>`;
+
+      return `
+      <div class="item-card">
+        <div class="item-card-header">
+          <div>
+            <div class="item-title-row">
+              <span class="badge badge-amber">Prio ${w.priority}</span>
+              <span class="item-title">${esc(w.name)}</span>
+              <span class="badge badge-muted">${esc(w.category)}</span>
+              ${w.savings_vs_new_pct ? `<span class="badge badge-green">-${w.savings_vs_new_pct}% vs. Neu</span>` : ""}
+            </div>
+            <p class="muted" style="margin-top:4px;">Gegenfinanzierung: ${linkedHtml}</p>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-small btn-secondary" onclick="openMarkPurchasedModal(${w.id})">✓ Gekauft</button>
+            <button class="btn btn-small btn-ghost" onclick="openWishlistModal(${w.id})">Bearbeiten</button>
+            <button class="btn btn-small btn-danger" onclick="deleteResource('wishlist', ${w.id})">Löschen</button>
+          </div>
+        </div>
+        <div class="meta-grid">
+          <div class="meta-cell">
+            <label>Zielpreis (Gebraucht)</label>
+            <strong>${eur(w.target_price)}</strong>
+            <div class="muted">
+              Markt Ø ${eur(w.market_avg_price)} · ${esc(w.market_avg_source || "")}
+              <a href="#" onclick="event.preventDefault();openEbaySoldModal('wishlist', ${w.id})" style="color:var(--cyan);margin-left:4px;">eBay-Basis</a>
+            </div>
+          </div>
+          <div class="meta-cell">
+            <label>Aufpreis (nach verkn. Verkauf)</label>
+            <strong style="color:var(--cyan)">${eur(w.net_upgrade_cost)}</strong>
+            <div class="muted">Erlös verknüpft: ${eur(w.linked_net)}</div>
+          </div>
+          <div class="meta-cell">
+            <label>Ohne Verkäufe (nur Sparrate)</label>
+            <strong>${w.gap_cash_only <= 0 ? "Sofort" : w.months_cash_only !== null ? `ca. ${w.months_cash_only} Mon.` : "Offen"}</strong>
+            <div class="muted">Fehlend heute: ${eur(w.gap_cash_only)}</div>
+          </div>
+          <div class="meta-cell">
+            <label>Mit verknüpftem Verkauf (einzeln)</label>
+            <strong>${esc(w.standalone_date)}</strong>
+            <div class="muted">${esc(w.standalone_status)}</div>
+          </div>
+          <div class="meta-cell">
+            <label>In Prio-Reihenfolge (kumulativ)</label>
+            <strong style="color:var(--amber)">${esc(w.sequential_date)}</strong>
+            <div class="muted">Kumuliert: ${eur(w.sequential_cumulative_cost)}</div>
+          </div>
+        </div>
+        <div class="item-footer">
+          <div>${unlockHtml}</div>
+          <div class="muted">${esc(w.notes)}</div>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
+function renderInventory(inventory, budget) {
+  const summaryEl = document.getElementById("inventory-summary-bar");
+  summaryEl.innerHTML = `
+    <div class="summary-pill">Inseriert: <strong>${eur(budget.pipeline_listed_net)}</strong></div>
+    <div class="summary-pill">Geplant: <strong>${eur(budget.pipeline_planned_net)}</strong></div>
+    <div class="summary-pill">Sofort-Ankauf Alternative: <strong>${eur(budget.instant_tradein_total)}</strong></div>
+    <div class="summary-pill">Bereits verkauft: <strong>${eur(budget.sold_realized_total)}</strong></div>
+  `;
+
+  const el = document.getElementById("inventory-container");
+  if (!inventory.length) {
+    el.innerHTML = `<div class="card"><p class="muted">Noch kein eigenes Gear im Bestand. Füge Geräte hinzu, die du verkaufen möchtest.</p></div>`;
+    return;
+  }
+
+  const statusBadge = (s) => {
+    if (s === "verkauft") return "badge-green";
+    if (s === "inseriert") return "badge-cyan";
+    if (s === "geplant") return "badge-amber";
+    return "badge-muted";
+  };
+
+  el.innerHTML = inventory
+    .map((item) => {
+      const recBadge =
+        item.recommended_channel === "Ankauf"
+          ? `<span class="badge badge-cyan">Empfehlung: Sofort-Ankauf</span>`
+          : `<span class="badge badge-amber">Empfehlung: Privatverkauf (+${eur(item.diff_eur)})</span>`;
+
+      return `
+      <div class="item-card">
+        <div class="item-card-header">
+          <div>
+            <div class="item-title-row">
+              <span class="badge ${statusBadge(item.status)}">${esc(item.status.toUpperCase())}</span>
+              <span class="item-title">${esc(item.name)}</span>
+              <span class="badge badge-muted">${esc(item.condition)}</span>
+              ${item.is_legacy_model ? `<span class="badge badge-danger">Auslaufmodell</span>` : ""}
+              ${item.status !== "verkauft" && item.status !== "behalten" ? recBadge : ""}
+            </div>
+            <p class="muted" style="margin-top:5px;">${esc(item.action_tip)}</p>
+          </div>
+          <div class="btn-group">
+            ${
+              item.status === "geplant"
+                ? `<button class="btn btn-small btn-secondary" onclick="quickInventoryStatus(${item.id}, 'inseriert')">Als inseriert markieren</button>`
+                : ""
+            }
+            ${
+              item.status !== "verkauft"
+                ? `<button class="btn btn-small btn-primary" onclick="openMarkSoldModal(${item.id})">✓ Verkauft</button>`
+                : ""
+            }
+            <button class="btn btn-small btn-ghost" onclick="openInventoryModal(${item.id})">Bearbeiten</button>
+            <button class="btn btn-small btn-danger" onclick="deleteResource('inventory', ${item.id})">Löschen</button>
+          </div>
+        </div>
+        <div class="meta-grid">
+          <div class="meta-cell">
+            <label>Durchschnitts-Verkaufspreis</label>
+            <strong>${eur(item.private_net)}</strong>
+            <div class="muted">
+              ${esc(item.private_source || "Direktpreis")}
+              <a href="#" onclick="event.preventDefault();openEbaySoldModal('inventory', ${item.id})" style="color:var(--cyan);margin-left:4px;">eBay-Basis</a>
+            </div>
+          </div>
+          <div class="meta-cell">
+            <label>Händler-Ankauf (Bester für Zustand)</label>
+            <strong>${eur(item.tradein_net)}</strong>
+            <div class="muted">${esc(item.tradein_source || "")} · Diff: ${item.diff_eur >= 0 ? "+" : ""}${eur(item.diff_eur)} (${item.diff_pct}%)</div>
+          </div>
+          <div class="meta-cell">
+            <label>Geplanter Kanal &amp; Dauer</label>
+            <strong>${esc(item.selling_channel)}</strong>
+            <div class="muted">ca. ${item.effective_days_to_sell} Tage</div>
+          </div>
+          <div class="meta-cell">
+            <label>Wertverlust-Druck</label>
+            <strong>~${eur(item.monthly_loss_eur)} / Mon.</strong>
+            <div class="muted">Nutzung: ${esc(item.usage_frequency)}</div>
+          </div>
+        </div>
+        <div class="item-footer">
+          <div>
+            <span class="muted">${esc(item.channel_reason)}</span>
+            <div class="platform-links" style="margin-top:6px;">
+              ${(item.tradein_links || [])
+                .map((tl) => {
+                  const est = item.tradein_portals ? item.tradein_portals[tl.portal] : null;
+                  return `<a class="platform-link" href="${esc(tl.url)}" target="_blank" rel="noopener">${esc(tl.label)}${est ? ` (~${eur(est)})` : ""}</a>`;
+                })
+                .join("")}
+            </div>
+          </div>
+          <span class="muted">${esc(item.notes)}</span>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
+function renderWatches(watches) {
+  const el = document.getElementById("watches-container");
+  if (!watches.length) {
+    el.innerHTML = `<p class="muted">Keine Suchprofile aktiv. Erstelle ein Suchprofil oder lege ein Wunsch-Gear an.</p>`;
+    return;
+  }
+
+  el.innerHTML = watches
+    .map((w) => {
+      const statusCls =
+        w.last_status === "ok"
+          ? "badge-green"
+          : w.last_status === "blocked"
+          ? "badge-danger"
+          : "badge-muted";
+      return `
+      <div class="watch-card">
+        <div class="action-item-top">
+          <strong>${esc(w.query)}</strong>
+          <span class="badge ${statusCls}">${esc(w.last_status || "neu")}</span>
+        </div>
+        <div class="muted">
+          Preis-Korridor: ${eur(w.min_price)} – ${w.max_price ? eur(w.max_price) : "offen"}
+          ${w.feed_url ? ` · <span style="color:var(--cyan)">Auto-Feed aktiv</span>` : ""}
+        </div>
+        <div class="muted" style="font-size:12px;">${esc(w.last_message || "")}</div>
+        <div class="platform-links">
+          ${(w.platform_links || [])
+            .map((pl) => `<a class="platform-link" href="${esc(pl.url)}" target="_blank" rel="noopener">${esc(pl.label)} ↗</a>`)
+            .join("")}
+        </div>
+        <div class="btn-group" style="margin-top:6px;">
+          <button class="btn btn-small btn-secondary" onclick="checkSingleWatch(${w.id})">🔄 Prüfen</button>
+          <button class="btn btn-small btn-ghost" onclick="openWatchModal(${w.id})">Bearbeiten</button>
+          <button class="btn btn-small btn-danger" onclick="deleteResource('watches', ${w.id})">Löschen</button>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
+function renderPriceHistorySelector(wishlist, priceHistory) {
+  const sel = document.getElementById("price-chart-wish-select");
+  if (!wishlist.length) {
+    sel.innerHTML = `<option value="">Alle Angebote</option>`;
+    renderPriceHistoryChart(null, priceHistory, null);
+    return;
+  }
+  if (!state.selectedChartWishId || !wishlist.some((w) => w.id === state.selectedChartWishId)) {
+    state.selectedChartWishId = wishlist[0].id;
+  }
+  sel.innerHTML = wishlist
+    .map((w) => `<option value="${w.id}" ${w.id === state.selectedChartWishId ? "selected" : ""}>${esc(w.name)}</option>`)
+    .join("");
+
+  const activeWish = wishlist.find((w) => w.id === state.selectedChartWishId);
+  renderPriceHistoryChart(activeWish, priceHistory, state.selectedChartWishId);
+}
+
+function renderPriceHistoryChart(wish, priceHistory, wishId) {
+  const wrap = document.getElementById("price-history-chart");
+  const points = (priceHistory || []).filter((p) => !wishId || p.wishlist_item_id === wishId);
+  if (!points.length) {
+    wrap.innerHTML = `<p class="muted">Für dieses Gear gibt es noch keine Preis-Historie. Erfasse Angebote, um den Preisverlauf zu verfolgen.</p>`;
+    return;
+  }
+
+  const w = 640;
+  const h = 210;
+  const pad = { top: 20, right: 20, bottom: 32, left: 60 };
+  const iw = w - pad.left - pad.right;
+  const ih = h - pad.top - pad.bottom;
+
+  const prices = points.map((p) => Number(p.price));
+  if (wish) {
+    prices.push(Number(wish.target_price), Number(wish.market_avg_price || wish.target_price));
+  }
+  const minP = Math.max(0, Math.floor((Math.min(...prices) * 0.9) / 50) * 50);
+  const maxP = Math.ceil((Math.max(...prices) * 1.08) / 50) * 50;
+  const span = Math.max(100, maxP - minP);
+
+  const xAt = (i) => pad.left + (points.length === 1 ? iw / 2 : (i / (points.length - 1)) * iw);
+  const yAt = (val) => pad.top + ih - ((val - minP) / span) * ih;
+
+  let grid = "";
+  for (let s = 0; s <= 3; s++) {
+    const val = minP + (span / 3) * s;
+    const y = yAt(val);
+    grid += `<line x1="${pad.left}" y1="${y}" x2="${w - pad.right}" y2="${y}" stroke="#252d3d" stroke-dasharray="3 3" />`;
+    grid += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" fill="#8b98b0" font-size="11">${Math.round(val)}€</text>`;
+  }
+
+  let refLines = "";
+  if (wish && wish.target_price > 0) {
+    const ty = yAt(wish.target_price);
+    refLines += `<line x1="${pad.left}" y1="${ty}" x2="${w - pad.right}" y2="${ty}" stroke="#10b981" stroke-width="1.5" stroke-dasharray="5 4" />`;
+    refLines += `<text x="${w - pad.right}" y="${ty - 4}" text-anchor="end" fill="#34d399" font-size="11">Zielpreis: ${eur(wish.target_price)}</text>`;
+  }
+  if (wish && wish.market_avg_price > 0) {
+    const my = yAt(wish.market_avg_price);
+    refLines += `<line x1="${pad.left}" y1="${my}" x2="${w - pad.right}" y2="${my}" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="2 3" />`;
+    refLines += `<text x="${pad.left + 6}" y="${my - 4}" fill="#fbbf24" font-size="11">Markt Ø: ${eur(wish.market_avg_price)}</text>`;
+  }
+
+  const poly = points.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.price).toFixed(1)}`).join(" ");
+  const dots = points
+    .map(
+      (p, i) => `
+      <circle cx="${xAt(i)}" cy="${yAt(p.price)}" r="4" fill="#22d3ee">
+        <title>${fmtDate(p.recorded_at)} · ${esc(p.source)}: ${eur(p.price)}</title>
+      </circle>
+      <text x="${xAt(i)}" y="${h - 10}" text-anchor="middle" fill="#8b98b0" font-size="10">${fmtDate(p.recorded_at).slice(0, 5)}</text>
+    `
+    )
+    .join("");
+
+  wrap.innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}">
+      ${grid}
+      ${refLines}
+      <polyline fill="none" stroke="#06b6d4" stroke-width="2.5" points="${poly}" />
+      ${dots}
+    </svg>
+  `;
+}
+
+function renderListings(listings) {
+  const filter = document.getElementById("listings-filter-status").value;
+  const filtered =
+    filter === "active"
+      ? listings.filter((l) => !["verworfen", "beendet", "gekauft"].includes(l.status))
+      : listings;
+
+  const el = document.getElementById("listings-container");
+  if (!filtered.length) {
+    el.innerHTML = `<p class="muted">Keine passenden Angebote in dieser Ansicht.</p>`;
+    return;
+  }
+
+  el.innerHTML = filtered
+    .map((l) => {
+      const scoreCls = l.deal_score >= 70 ? "score-high" : l.deal_score >= 50 ? "score-mid" : "score-low";
+      return `
+      <div class="item-card">
+        <div class="item-card-header">
+          <div>
+            <div class="item-title-row">
+              <span class="score-pill ${scoreCls}">${l.deal_score}/100</span>
+              <span class="item-title">${esc(l.title)}</span>
+              <span class="badge ${verdictBadgeClass(l.verdict_code)}">${esc(l.verdict_label)}</span>
+              ${l.is_alert ? `<span class="badge badge-green">🎯 Ziel-Treffer</span>` : ""}
+            </div>
+            <p class="muted" style="margin-top:5px;">
+              ${esc(l.platform)} · ${esc(l.seller_type)} · Zustand: ${esc(l.condition)}
+              ${l.shutter_count ? ` · ${l.shutter_count.toLocaleString("de-DE")} Auslösungen` : ""}
+              ${l.location ? ` · ${esc(l.location)}` : ""}
+              ${l.wishlist_name ? ` · Für: <strong>${esc(l.wishlist_name)}</strong>` : ""}
+            </p>
+          </div>
+          <div class="btn-group">
+            ${l.url ? `<a class="btn btn-small btn-secondary" href="${esc(l.url)}" target="_blank" rel="noopener">Inserat ↗</a>` : ""}
+            <button class="btn btn-small btn-ghost" onclick="openListingModal(${l.id})">Bearbeiten / Preis</button>
+            <button class="btn btn-small btn-ghost" onclick="setListingStatus(${l.id}, 'verworfen')">Verwerfen</button>
+            <button class="btn btn-small btn-danger" onclick="deleteResource('listings', ${l.id})">Löschen</button>
+          </div>
+        </div>
+        <div class="meta-grid">
+          <div class="meta-cell">
+            <label>Gesamtpreis (inkl. Versand)</label>
+            <strong>${eur(l.total_price)}</strong>
+            <div class="muted">${l.shipping > 0 ? `${eur(l.price)} + ${eur(l.shipping)} Versand` : "Inkl./Ohne Versand"}</div>
+          </div>
+          <div class="meta-cell">
+            <label>Risiko-bereinigt (inkl. Garantie-Faktor)</label>
+            <strong>${eur(l.risk_adjusted_price)}</strong>
+            <div class="muted">${l.seller_type === "Privat" ? "Privat ohne Gewährleistung" : "Inkl. Händler-Garantie"}</div>
+          </div>
+          <div class="meta-cell">
+            <label>vs. Zielpreis &amp; Markt Ø</label>
+            <strong style="color:${l.diff_vs_target <= 0 ? "var(--green)" : "var(--amber)"}">
+              ${l.diff_vs_target > 0 ? "+" : ""}${eur(l.diff_vs_target)}
+            </strong>
+            <div class="muted">${l.diff_vs_market_pct > 0 ? "+" : ""}${l.diff_vs_market_pct}% vs. Markt Ø (${eur(l.market_avg_price)})</div>
+          </div>
+          <div class="meta-cell">
+            <label>Liquidität</label>
+            <strong>${l.affordable_cash ? "Cash reicht" : l.affordable_with_linked ? "Mit verkn. Verkauf" : "Knapp"}</strong>
+            <div class="muted">Entdeckt: ${fmtDate(l.first_seen_at)}</div>
+          </div>
+        </div>
+        <div class="item-footer">
+          <span><strong>Analyse:</strong> ${esc(l.verdict_reason)}</span>
+          <span class="muted">${esc(l.notes)}</span>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
+function renderSettingsForm(s) {
+  const form = document.getElementById("settings-form");
+  Object.keys(s).forEach((k) => {
+    if (form.elements[k]) {
+      form.elements[k].value = s[k];
+    }
+  });
+}
+
+/* ---------------- Modals ---------------- */
+
+function openModal(title, html) {
+  document.getElementById("modal-title").textContent = title;
+  document.getElementById("modal-body").innerHTML = html;
+  document.getElementById("modal-backdrop").classList.remove("hidden");
+}
+
+function closeModal() {
+  document.getElementById("modal-backdrop").classList.add("hidden");
+}
+
+function openInventoryModal(id = null) {
+  const existing = id ? state.dashboard.inventory.find((x) => x.id === id) : null;
+  openModal(
+    existing ? "Bestands-Gear bearbeiten" : "Neues Gear zum Bestand hinzufügen",
+    `
+    <form id="inv-form" class="form-grid">
+      <label class="full-width">
+        <span>Modell / Bezeichnung</span>
+        <input type="text" name="name" required value="${esc(existing?.name || "")}" placeholder="z.B. Sony Alpha 7 III Body" />
+      </label>
+      <label>
+        <span>Kategorie</span>
+        <select name="category">
+          ${["Kamera", "Objektiv", "Licht", "Audio", "Drohne/Gimbal", "Zubehör"]
+            .map((c) => `<option ${existing?.category === c ? "selected" : ""}>${c}</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Zustand</span>
+        <select name="condition">
+          ${["Wie neu", "Sehr gut", "Gut", "Stark gebraucht"]
+            .map((c) => `<option ${existing?.condition === c ? "selected" : ""}>${c}</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Privat-Verkaufspreis (€, leer = eBay-Verkauft-Basis)</span>
+        <input type="number" step="5" name="estimated_private_price" placeholder="Manuell oder aus eBay Verkauft" value="${existing?.manual_private_price > 0 ? existing.manual_private_price : ""}" />
+      </label>
+      <label>
+        <span>Händler-Ankaufspreis (€, leer = Auto nach Zustand)</span>
+        <input type="number" step="5" name="estimated_tradein_price" placeholder="Wird automatisch ermittelt" value="${existing?.manual_tradein_price > 0 ? existing.manual_tradein_price : ""}" />
+      </label>
+      <div class="full-width info-box" id="inv-tradein-preview" style="padding:10px 12px;"></div>
+      <label>
+        <span>Status</span>
+        <select name="status">
+          ${[
+            ["geplant", "Geplant (noch zu inserieren)"],
+            ["inseriert", "Inseriert (online)"],
+            ["behalten", "Behalten (Reserve)"],
+            ["verkauft", "Bereits verkauft"],
+          ]
+            .map(([v, lbl]) => `<option value="${v}" ${existing?.status === v ? "selected" : ""}>${lbl}</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Verkaufskanal</span>
+        <select name="selling_channel">
+          ${["Unentschieden", "Privat", "Ankauf"]
+            .map((c) => `<option ${existing?.selling_channel === c ? "selected" : ""}>${c}</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Wie oft nutzt du es noch?</span>
+        <select name="usage_frequency">
+          ${["nie", "selten", "oft"]
+            .map((c) => `<option ${existing?.usage_frequency === c ? "selected" : ""}>${c}</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Erwartete Verkaufsdauer (Tage)</span>
+        <input type="number" name="expected_days_to_sell" value="${existing?.expected_days_to_sell ?? 21}" />
+      </label>
+      <label class="checkbox-inline full-width">
+        <input type="checkbox" name="is_legacy_model" ${existing?.is_legacy_model ? "checked" : ""} />
+        <span>Auslaufmodell / Nachfolger bereits am Markt (höherer Wertverlust)</span>
+      </label>
+      <label class="full-width">
+        <span>Notizen (Auslösungen, Zubehör, OVP)</span>
+        <textarea name="notes" rows="2">${esc(existing?.notes || "")}</textarea>
+      </label>
+      <div class="form-actions full-width">
+        <button type="button" class="btn btn-ghost" onclick="closeModal()">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>
+  `
+  );
+
+  const invForm = document.getElementById("inv-form");
+  const updateTradeinPreview = () => {
+    const manualPriv = Number(invForm.elements.estimated_private_price.value || 0);
+    const priv = manualPriv > 0 ? manualPriv : Number(existing?.ebay_sold_stats?.mean || 0);
+    const manual = Number(invForm.elements.estimated_tradein_price.value || 0);
+    const cond = invForm.elements.condition.value;
+    const cat = invForm.elements.category.value;
+    const isLeg = invForm.elements.is_legacy_model.checked;
+    const previewEl = document.getElementById("inv-tradein-preview");
+
+    if (priv <= 0) {
+      previewEl.innerHTML = `<span class="muted">Gib einen Privat-Verkaufspreis ein (oder importiere eBay-Verkauft-Preise), damit der beste Ankaufspreis für <strong>${esc(cond)}</strong> berechnet wird.</span>`;
+      return;
+    }
+
+    const baseRates = {
+      "Wie neu": { MPB: 0.81, Calumet: 0.79, Rebuy: 0.74 },
+      "Sehr gut": { MPB: 0.76, Calumet: 0.74, Rebuy: 0.69 },
+      Gut: { MPB: 0.67, Calumet: 0.65, Rebuy: 0.60 },
+      "Stark gebraucht": { MPB: 0.53, Calumet: 0.50, Rebuy: 0.45 },
+    }[cond] || { MPB: 0.76, Calumet: 0.74, Rebuy: 0.69 };
+
+    const catAdj = cat === "Objektiv" ? 0.02 : cat === "Kamera" ? 0.0 : -0.04;
+    const legAdj = isLeg ? -0.02 : 0.0;
+    const portals = {};
+    let bestPortal = "MPB";
+    let bestPrice = 0;
+
+    for (const [p, r] of Object.entries(baseRates)) {
+      const eff = Math.max(0.3, Math.min(0.88, r + catAdj + legAdj));
+      const est = Math.round((priv * eff) / 5) * 5;
+      portals[p] = est;
+      if (est > bestPrice) {
+        bestPrice = est;
+        bestPortal = p;
+      }
+    }
+
+    const modeNote =
+      manual > 0
+        ? `Manueller Wert aktiv (<strong>${eur(manual)}</strong>) — leer lassen für Auto-Schätzung:`
+        : `<strong>Bester geschätzter Ankauf (${esc(cond)}): ${eur(bestPrice)}</strong> (${esc(bestPortal)}) ·`;
+    previewEl.innerHTML = `${modeNote} <span class="muted">MPB ~${eur(portals.MPB)} · Calumet ~${eur(portals.Calumet)} · Rebuy ~${eur(portals.Rebuy)}</span>`;
+  };
+
+  ["estimated_private_price", "estimated_tradein_price", "condition", "category", "is_legacy_model"].forEach(
+    (name) => invForm.elements[name].addEventListener("input", updateTradeinPreview)
+  );
+  invForm.elements.condition.addEventListener("change", updateTradeinPreview);
+  invForm.elements.category.addEventListener("change", updateTradeinPreview);
+  invForm.elements.is_legacy_model.addEventListener("change", updateTradeinPreview);
+  updateTradeinPreview();
+
+  invForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const payload = Object.fromEntries(fd.entries());
+    payload.is_legacy_model = e.target.elements.is_legacy_model.checked;
+    if (existing) {
+      await api(`/api/inventory/${existing.id}`, { method: "PUT", body: JSON.stringify(payload) });
+      toast("Bestands-Artikel aktualisiert.");
+    } else {
+      await api("/api/inventory", { method: "POST", body: JSON.stringify(payload) });
+      toast("Bestands-Artikel hinzugefügt.");
+    }
+    closeModal();
+    await loadDashboard();
+  };
+}
+
+function openMarkSoldModal(id) {
+  const item = state.dashboard.inventory.find((x) => x.id === id);
+  if (!item) return;
+  openModal(
+    `Verkauf buchen: ${item.name}`,
+    `
+    <form id="sold-form" class="form-grid">
+      <label class="full-width">
+        <span>Tatsächlich erzielter Verkaufspreis (€)</span>
+        <input type="number" step="1" name="sold_price" required value="${Math.round(item.expected_net)}" />
+      </label>
+      <label class="checkbox-inline full-width">
+        <input type="checkbox" name="add_to_budget" checked />
+        <span>Erlös direkt auf mein aktuelles Gear-Budget anrechnen</span>
+      </label>
+      <div class="form-actions full-width">
+        <button type="button" class="btn btn-ghost" onclick="closeModal()">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Verkauf abschließen</button>
+      </div>
+    </form>
+  `
+  );
+  document.getElementById("sold-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const sold_price = Number(e.target.elements.sold_price.value);
+    const add_to_budget = e.target.elements.add_to_budget.checked;
+    await api(`/api/inventory/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ status: "verkauft", sold_price, add_to_budget }),
+    });
+    closeModal();
+    toast("Verkauf verbucht und Budget aktualisiert!");
+    await loadDashboard();
+  };
+}
+
+function openWishlistModal(id = null) {
+  const existing = id ? state.dashboard.wishlist.find((x) => x.id === id) : null;
+  const sellableInv = state.dashboard.inventory.filter((i) => i.status !== "verkauft");
+  const linkedSet = new Set(existing?.linked_inventory_ids || []);
+
+  openModal(
+    existing ? "Wunsch-Gear bearbeiten" : "Neues Wunsch-Gear anlegen",
+    `
+    <form id="wish-form" class="form-grid">
+      <label class="full-width">
+        <span>Modell / Bezeichnung</span>
+        <input type="text" name="name" required value="${esc(existing?.name || "")}" placeholder="z.B. Sony Alpha 7 IV Body" />
+      </label>
+      <label>
+        <span>Kategorie</span>
+        <select name="category">
+          ${["Kamera", "Objektiv", "Licht", "Audio", "Drohne/Gimbal", "Zubehör"]
+            .map((c) => `<option ${existing?.category === c ? "selected" : ""}>${c}</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Priorität (1 = Zuerst kaufen)</span>
+        <select name="priority">
+          ${[1, 2, 3, 4, 5]
+            .map((p) => `<option value="${p}" ${(existing?.priority ?? 2) === p ? "selected" : ""}>Priorität ${p}</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Dein Gebraucht-Zielpreis (€)</span>
+        <input type="number" step="10" name="target_price" required value="${existing?.target_price ?? 1000}" />
+      </label>
+      <label>
+        <span>Aktueller Markt-Durchschnitt (€, leer = Auto)</span>
+        <input type="number" step="10" name="market_avg_price" placeholder="Automatisch aus Angeboten" value="${existing?.manual_market_avg_price > 0 ? existing.manual_market_avg_price : ""}" />
+      </label>
+      <label>
+        <span>Aktueller Neupreis (Referenz, €)</span>
+        <input type="number" step="10" name="new_price" value="${existing?.new_price ?? 0}" />
+      </label>
+      <label>
+        <span>Max. Auslösungen (optional bei Kameras)</span>
+        <input type="number" step="1000" name="max_shutter_count" value="${existing?.max_shutter_count ?? ""}" />
+      </label>
+      <div class="full-width">
+        <span style="display:block;font-size:12px;color:var(--text-muted);margin-bottom:6px;">
+          Gegenfinanzierung durch Bestands-Verkauf (optional)
+        </span>
+        <div class="multi-check-list">
+          ${
+            sellableInv.length
+              ? sellableInv
+                  .map(
+                    (i) => `
+                <label>
+                  <input type="checkbox" name="linked_inv" value="${i.id}" ${linkedSet.has(i.id) ? "checked" : ""} />
+                  ${esc(i.name)} (~${eur(i.expected_net)})
+                </label>`
+                  )
+                  .join("")
+              : `<span class="muted">Kein Bestands-Gear vorhanden</span>`
+          }
+        </div>
+      </div>
+      ${
+        !existing
+          ? `<label class="checkbox-inline full-width">
+              <input type="checkbox" name="auto_create_watch" checked />
+              <span>Automatisch Suchprofil im Markt-Monitor erstellen</span>
+            </label>`
+          : ""
+      }
+      <label class="full-width">
+        <span>Notizen</span>
+        <textarea name="notes" rows="2">${esc(existing?.notes || "")}</textarea>
+      </label>
+      <div class="form-actions full-width">
+        <button type="button" class="btn btn-ghost" onclick="closeModal()">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>
+  `
+  );
+
+  document.getElementById("wish-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const payload = Object.fromEntries(fd.entries());
+    payload.linked_inventory_ids = Array.from(
+      e.target.querySelectorAll('input[name="linked_inv"]:checked')
+    ).map((el) => Number(el.value));
+    if (!existing) {
+      payload.auto_create_watch = e.target.elements.auto_create_watch.checked;
+      await api("/api/wishlist", { method: "POST", body: JSON.stringify(payload) });
+      toast("Wunsch-Gear angelegt.");
+    } else {
+      await api(`/api/wishlist/${existing.id}`, { method: "PUT", body: JSON.stringify(payload) });
+      toast("Wunsch-Gear aktualisiert.");
+    }
+    closeModal();
+    await loadDashboard();
+  };
+}
+
+function openMarkPurchasedModal(id) {
+  const item = state.dashboard.wishlist.find((x) => x.id === id);
+  if (!item) return;
+  openModal(
+    `Kauf buchen: ${item.name}`,
+    `
+    <form id="buy-form" class="form-grid">
+      <label class="full-width">
+        <span>Bezahlter Kaufpreis (€)</span>
+        <input type="number" step="1" name="purchased_price" required value="${Math.round(item.target_price)}" />
+      </label>
+      <label class="checkbox-inline full-width">
+        <input type="checkbox" name="deduct_from_budget" checked />
+        <span>Kaufpreis direkt von meinem Gear-Budget abziehen</span>
+      </label>
+      <div class="form-actions full-width">
+        <button type="button" class="btn btn-ghost" onclick="closeModal()">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Kauf abschließen</button>
+      </div>
+    </form>
+  `
+  );
+  document.getElementById("buy-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const purchased_price = Number(e.target.elements.purchased_price.value);
+    const deduct_from_budget = e.target.elements.deduct_from_budget.checked;
+    await api(`/api/wishlist/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ status: "gekauft", purchased_price, deduct_from_budget }),
+    });
+    closeModal();
+    toast("Glückwunsch zum neuen Gear!");
+    await loadDashboard();
+  };
+}
+
+function openWatchModal(id = null) {
+  const existing = id ? state.dashboard.watches.find((x) => x.id === id) : null;
+  const wishes = state.dashboard.wishlist;
+  openModal(
+    existing ? "Suchprofil bearbeiten" : "Neues Suchprofil erstellen",
+    `
+    <form id="watch-form" class="form-grid">
+      <label class="full-width">
+        <span>Suchbegriff</span>
+        <input type="text" name="query" required value="${esc(existing?.query || "")}" placeholder="z.B. Sony A7 IV" />
+      </label>
+      <label>
+        <span>Verknüpftes Wunsch-Gear</span>
+        <select name="wishlist_item_id">
+          <option value="">(Keine Verknüpfung)</option>
+          ${wishes
+            .map(
+              (w) =>
+                `<option value="${w.id}" ${existing?.wishlist_item_id === w.id ? "selected" : ""}>${esc(w.name)}</option>`
+            )
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Plattform</span>
+        <select name="platform">
+          ${["Alle", "Kleinanzeigen", "MPB", "eBay.de", "Calumet", "DSLR-Forum", "RSS/Feed"]
+            .map((p) => `<option ${existing?.platform === p ? "selected" : ""}>${p}</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Min-Preis (€, filtert Fake/Zubehör)</span>
+        <input type="number" step="10" name="min_price" value="${existing?.min_price ?? 100}" />
+      </label>
+      <label>
+        <span>Max-Zielpreis (€)</span>
+        <input type="number" step="10" name="max_price" value="${existing?.max_price ?? ""}" />
+      </label>
+      <label class="full-width">
+        <span>Ausschluss-Keywords (kommagetrennt)</span>
+        <input type="text" name="exclude_keywords" value="${esc(existing?.exclude_keywords ?? "defekt, bastler, ovp, karton")}" />
+      </label>
+      <label class="full-width">
+        <span>RSS / Atom / JSON Feed-URL (optional für automatische Prüfung)</span>
+        <input type="url" name="feed_url" value="${esc(existing?.feed_url || "")}" placeholder="https://..." />
+      </label>
+      <div class="form-actions full-width">
+        <button type="button" class="btn btn-ghost" onclick="closeModal()">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>
+  `
+  );
+  document.getElementById("watch-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const payload = Object.fromEntries(new FormData(e.target).entries());
+    if (existing) {
+      await api(`/api/watches/${existing.id}`, { method: "PUT", body: JSON.stringify(payload) });
+      toast("Suchprofil aktualisiert.");
+    } else {
+      await api("/api/watches", { method: "POST", body: JSON.stringify(payload) });
+      toast("Suchprofil erstellt.");
+    }
+    closeModal();
+    await loadDashboard();
+  };
+}
+
+function openListingModal(id = null, prefill = null) {
+  const existing = id ? state.dashboard.listings.find((x) => x.id === id) : null;
+  const data = prefill || existing || {};
+  const wishes = state.dashboard.wishlist;
+
+  openModal(
+    existing ? "Angebot bearbeiten / Preis aktualisieren" : "Neues Gebraucht-Angebot erfassen",
+    `
+    <form id="listing-form" class="form-grid">
+      <label class="full-width">
+        <span>Titel des Inserats</span>
+        <input type="text" name="title" required value="${esc(data.title || "")}" placeholder="z.B. Sony Alpha 7 IV Body, 8.000 Klicks" />
+      </label>
+      <label>
+        <span>Wunsch-Gear Zuordnung</span>
+        <select name="wishlist_item_id">
+          <option value="">(Automatisch / Keine)</option>
+          ${wishes
+            .map(
+              (w) =>
+                `<option value="${w.id}" ${data.wishlist_item_id === w.id ? "selected" : ""}>${esc(w.name)}</option>`
+            )
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Plattform</span>
+        <select name="platform">
+          ${["Kleinanzeigen", "MPB", "eBay.de", "Calumet", "DSLR-Forum", "Sonstige"]
+            .map((p) => `<option ${data.platform === p ? "selected" : ""}>${p}</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Anbieter-Typ (Garantie-Bewertung)</span>
+        <select name="seller_type">
+          ${["Privat", "Händler"]
+            .map((t) => `<option ${data.seller_type === t ? "selected" : ""}>${t}</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Zustand</span>
+        <select name="condition">
+          ${["Wie neu", "Sehr gut", "Gut", "Stark gebraucht"]
+            .map((c) => `<option ${data.condition === c ? "selected" : ""}>${c}</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Preis (€)</span>
+        <input type="number" step="1" name="price" required value="${data.price ?? ""}" />
+      </label>
+      <label>
+        <span>Versand (€)</span>
+        <input type="number" step="0.5" name="shipping" value="${data.shipping ?? 0}" />
+      </label>
+      <label>
+        <span>Auslösungen / Shutter Count (optional)</span>
+        <input type="number" name="shutter_count" value="${data.shutter_count ?? ""}" />
+      </label>
+      <label>
+        <span>Standort</span>
+        <input type="text" name="location" value="${esc(data.location || "")}" placeholder="z.B. Berlin" />
+      </label>
+      <label class="full-width">
+        <span>Inserat-Link (URL)</span>
+        <input type="url" name="url" value="${esc(data.url || "")}" placeholder="https://..." />
+      </label>
+      <label class="full-width">
+        <span>Notizen</span>
+        <textarea name="notes" rows="2">${esc(data.notes || "")}</textarea>
+      </label>
+      <div class="form-actions full-width">
+        <button type="button" class="btn btn-ghost" onclick="closeModal()">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Angebot speichern &amp; bewerten</button>
+      </div>
+    </form>
+  `
+  );
+
+  document.getElementById("listing-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const payload = Object.fromEntries(new FormData(e.target).entries());
+    payload.wishlist_item_id = payload.wishlist_item_id ? Number(payload.wishlist_item_id) : null;
+    payload.shutter_count = payload.shutter_count ? Number(payload.shutter_count) : null;
+    if (existing) {
+      await api(`/api/listings/${existing.id}`, { method: "PUT", body: JSON.stringify(payload) });
+      toast("Angebot & Preisverlauf aktualisiert.");
+    } else {
+      await api("/api/listings", { method: "POST", body: JSON.stringify(payload) });
+      toast("Angebot erfasst und analysiert!");
+    }
+    closeModal();
+    await loadDashboard();
+  };
+}
+
+function openAlertsModal() {
+  const alerts = state.dashboard.alerts || [];
+  openModal(
+    "Benachrichtigungen & Preis-Alarme",
+    `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <span class="muted">${alerts.length} Einträge gespeichert</span>
+      <button class="btn btn-small btn-secondary" id="btn-mark-alerts-read">Alle als gelesen markieren</button>
+    </div>
+    <div class="action-list">
+      ${
+        alerts.length
+          ? alerts
+              .map(
+                (a) => `
+              <div class="action-item" style="${a.is_read ? "opacity:0.65;" : "border-color:var(--amber);"}">
+                <div class="action-item-top">
+                  <strong>${esc(a.title)}</strong>
+                  <span class="muted">${fmtDate(a.created_at)}</span>
+                </div>
+                <div class="muted">${esc(a.message)}</div>
+              </div>`
+              )
+              .join("")
+          : `<p class="muted">Aktuell keine Alarme vorhanden.</p>`
+      }
+    </div>
+  `
+  );
+  document.getElementById("btn-mark-alerts-read").onclick = async () => {
+    await api("/api/alerts/read-all", { method: "POST", body: "{}" });
+    closeModal();
+    await loadDashboard();
+  };
+}
+
+function openEbaySoldModal(targetType, targetId) {
+  const item =
+    targetType === "inventory"
+      ? state.dashboard.inventory.find((x) => x.id === targetId)
+      : state.dashboard.wishlist.find((x) => x.id === targetId);
+  if (!item) return;
+
+  const comps = (state.dashboard.sold_comps || []).filter(
+    (c) => c.target_type === targetType && c.target_id === targetId
+  );
+  const stats = item.ebay_sold_stats || { count: 0, mean: 0, median: 0, min: 0, max: 0 };
+  const defaultMin = Math.max(
+    30,
+    Math.round((item.target_price || item.resolved_private_price || item.estimated_private_price || 200) * 0.4)
+  );
+
+  openModal(
+    `eBay „Verkauft“-Basis: ${item.name}`,
+    `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      <div class="info-box" style="padding:10px 12px;">
+        <strong>eBay-Durchschnittspreis (${stats.count} der letzten max. 50 Verkäufe):</strong>
+        ${
+          stats.count > 0
+            ? `Ø <strong>${eur(stats.mean)}</strong> · Median ${eur(stats.median)} · Spanne ${eur(stats.min)} – ${eur(stats.max)}`
+            : `<span class="muted">Noch keine Verkauft-Daten für dieses Teil gespeichert.</span>`
+        }
+        ${
+          stats.count > 0
+            ? `<div class="btn-group" style="margin-top:8px;">
+                ${
+                  targetType === "inventory"
+                    ? `<button class="btn btn-small btn-primary" id="btn-apply-sold-inv">Durchschnittspreis (${eur(stats.mean)}) fix übernehmen</button>`
+                    : `<button class="btn btn-small btn-primary" id="btn-apply-sold-wish">Zielpreis auf Ø -5% (${eur(Math.round(stats.mean * 0.95))}) setzen</button>`
+                }
+              </div>`
+            : ""
+        }
+      </div>
+
+      <div class="form-grid">
+        <label class="full-width">
+          <span>Suchbegriff auf eBay.de</span>
+          <input type="text" id="ebay-sold-query" value="${esc(item.name)}" />
+        </label>
+        <label>
+          <span>Min-Preis (€, filtert Zubehör/OVP)</span>
+          <input type="number" id="ebay-sold-min" value="${defaultMin}" />
+        </label>
+        <label>
+          <span>Ausschluss-Keywords</span>
+          <input type="text" id="ebay-sold-excludes" value="defekt, bastler, leerkarton, nur karton, nur ovp, ersatzteil" />
+        </label>
+      </div>
+
+      <div class="btn-group">
+        <a class="btn btn-primary" id="link-ebay-open" href="${esc(item.ebay_sold_url || "")}" target="_blank" rel="noopener">1. eBay.de Verkauft öffnen ↗</a>
+      </div>
+
+      <div>
+        <span style="display:block;font-size:12px;color:var(--text-muted);margin-bottom:6px;">
+          2. Auf der geöffneten eBay-Seite <code>Cmd+A</code> → <code>Cmd+C</code> drücken und hier einfügen:
+        </span>
+        <div class="quick-paste-row">
+          <textarea id="ebay-sold-paste" rows="3" placeholder="Kopierten Text der eBay-Verkauft-Ergebnisseite hier einfügen..."></textarea>
+          <button class="btn btn-secondary" id="btn-ebay-import">Importieren</button>
+        </div>
+      </div>
+
+      <div>
+        <h4 style="margin:0 0 8px;font-size:13.5px;">Erfasste Verkäufe (Haken entfernen schließt Ausreißer aus)</h4>
+        <div class="action-list" style="max-height:230px;overflow-y:auto;">
+          ${
+            comps.length
+              ? comps
+                  .map(
+                    (c) => `
+                  <div class="action-item" style="padding:8px 10px;${c.included ? "" : "opacity:0.5;"}">
+                    <div class="action-item-top">
+                      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;">
+                        <input type="checkbox" ${c.included ? "checked" : ""} onchange="toggleSoldComp(${c.id}, this.checked, '${targetType}', ${targetId})" />
+                        <strong>${eur(c.sold_price)}</strong>
+                        <span>${esc(c.title)}</span>
+                      </label>
+                      <button class="btn btn-small btn-danger" onclick="deleteSoldComp(${c.id}, '${targetType}', ${targetId})">✕</button>
+                    </div>
+                    <div class="muted" style="font-size:11.5px;padding-left:24px;">
+                      ${c.shipping > 0 ? `+ ${eur(c.shipping)} Versand · ` : ""}${esc(c.sold_date || "kürzlich")}
+                    </div>
+                  </div>`
+                  )
+                  .join("")
+              : `<p class="muted">Noch keine Einträge vorhanden.</p>`
+          }
+        </div>
+      </div>
+    </div>
+  `
+  );
+
+  const queryInput = document.getElementById("ebay-sold-query");
+  const minInput = document.getElementById("ebay-sold-min");
+  const openLink = document.getElementById("link-ebay-open");
+  const updateOpenUrl = () => {
+    const u = new URL("https://www.ebay.de/sch/i.html");
+    u.searchParams.set("_nkw", queryInput.value.trim());
+    u.searchParams.set("LH_ItemCondition", "3000");
+    u.searchParams.set("LH_Sold", "1");
+    u.searchParams.set("LH_Complete", "1");
+    u.searchParams.set("_sop", "13");
+    u.searchParams.set("_ipg", "60");
+    if (minInput.value) u.searchParams.set("_udlo", minInput.value);
+    openLink.href = u.toString();
+  };
+  updateOpenUrl();
+  queryInput.oninput = updateOpenUrl;
+  minInput.oninput = updateOpenUrl;
+
+  document.getElementById("btn-ebay-import").onclick = async () => {
+    const raw = document.getElementById("ebay-sold-paste").value.trim();
+    if (!raw) return toast("Bitte zuerst kopierten eBay-Text einfügen.");
+    const res = await api("/api/ebay-sold/import", {
+      method: "POST",
+      body: JSON.stringify({
+        text: raw,
+        query: queryInput.value.trim(),
+        target_type: targetType,
+        target_id: targetId,
+        min_price: minInput.value ? Number(minInput.value) : null,
+        exclude_keywords: document.getElementById("ebay-sold-excludes").value,
+        replace_existing: true,
+      }),
+    });
+    toast(`${res.count} verkaufte Preise importiert!`);
+    await loadDashboard();
+    openEbaySoldModal(targetType, targetId);
+  };
+
+  const applyInv = document.getElementById("btn-apply-sold-inv");
+  if (applyInv) {
+    applyInv.onclick = async () => {
+      await api(`/api/inventory/${targetId}`, {
+        method: "PUT",
+        body: JSON.stringify({ estimated_private_price: Math.round(stats.mean) }),
+      });
+      toast(`Durchschnitts-Verkaufspreis auf ${eur(Math.round(stats.mean))} gesetzt.`);
+      await loadDashboard();
+      openEbaySoldModal(targetType, targetId);
+    };
+  }
+
+  const applyWish = document.getElementById("btn-apply-sold-wish");
+  if (applyWish) {
+    applyWish.onclick = async () => {
+      const nextTarget = Math.round(stats.mean * 0.95);
+      await api(`/api/wishlist/${targetId}`, {
+        method: "PUT",
+        body: JSON.stringify({ target_price: nextTarget }),
+      });
+      toast(`Zielpreis auf ${eur(nextTarget)} aktualisiert.`);
+      await loadDashboard();
+      openEbaySoldModal(targetType, targetId);
+    };
+  }
+}
+
+async function toggleSoldComp(compId, included, targetType, targetId) {
+  await api(`/api/sold-comps/${compId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ included }),
+  });
+  await loadDashboard();
+  openEbaySoldModal(targetType, targetId);
+}
+
+async function deleteSoldComp(compId, targetType, targetId) {
+  await api(`/api/sold-comps/${compId}`, { method: "DELETE" });
+  await loadDashboard();
+  openEbaySoldModal(targetType, targetId);
+}
+
+/* ---------------- Actions ---------------- */
+
+async function quickInventoryStatus(id, status) {
+  await api(`/api/inventory/${id}`, { method: "PUT", body: JSON.stringify({ status }) });
+  toast(`Status auf "${status}" geändert.`);
+  await loadDashboard();
+}
+
+async function setListingStatus(id, status) {
+  await api(`/api/listings/${id}`, { method: "PUT", body: JSON.stringify({ status }) });
+  toast(`Angebot als "${status}" markiert.`);
+  await loadDashboard();
+}
+
+async function deleteResource(resource, id) {
+  await api(`/api/${resource}/${id}`, { method: "DELETE" });
+  toast("Eintrag gelöscht.");
+  await loadDashboard();
+}
+
+async function checkSingleWatch(id) {
+  toast("Prüfe Suchprofil...");
+  const res = await api(`/api/watches/${id}/check`, { method: "POST", body: "{}" });
+  toast(res.message || "Prüfung abgeschlossen.");
+  await loadDashboard();
+}
+
+/* ---------------- Event Listeners ---------------- */
+
+function initEvents() {
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.onclick = () => switchTab(btn.dataset.tab);
+  });
+
+  document.getElementById("modal-close").onclick = closeModal;
+  document.getElementById("modal-backdrop").onclick = (e) => {
+    if (e.target.id === "modal-backdrop") closeModal();
+  };
+
+  document.getElementById("btn-alerts").onclick = openAlertsModal;
+  document.getElementById("btn-add-inventory").onclick = () => openInventoryModal();
+  document.getElementById("btn-add-inventory-2").onclick = () => openInventoryModal();
+  document.getElementById("btn-add-wishlist").onclick = () => openWishlistModal();
+  document.getElementById("btn-add-wishlist-2").onclick = () => openWishlistModal();
+  document.getElementById("btn-add-watch").onclick = () => openWatchModal();
+  document.getElementById("btn-add-listing").onclick = () => openListingModal();
+  document.getElementById("btn-add-listing-2").onclick = () => openListingModal();
+
+  // Quick paste
+  document.getElementById("btn-quick-parse").onclick = async () => {
+    const raw = document.getElementById("quick-paste-input").value.trim();
+    if (!raw) return toast("Bitte zuerst Text oder URL einfügen.");
+    const parsed = await api("/api/parse-listing", {
+      method: "POST",
+      body: JSON.stringify({ text: raw }),
+    });
+    if (state.dashboard.wishlist.length === 1) {
+      parsed.wishlist_item_id = state.dashboard.wishlist[0].id;
+    }
+    openListingModal(null, parsed);
+  };
+
+  // Simulator controls
+  let simTimer = null;
+  const triggerSim = () => {
+    clearTimeout(simTimer);
+    simTimer = setTimeout(() => loadDashboard(), 90);
+  };
+
+  document.getElementById("sim-savings").oninput = (e) => {
+    state.sim.monthly_savings = Number(e.target.value);
+    document.getElementById("sim-savings-val").textContent = `${e.target.value} €`;
+    triggerSim();
+  };
+  document.getElementById("sim-discount").oninput = (e) => {
+    state.sim.private_discount_pct = Number(e.target.value);
+    document.getElementById("sim-discount-val").textContent = `${e.target.value > 0 ? "+" : ""}${e.target.value} %`;
+    triggerSim();
+  };
+  document.getElementById("sim-tradein").onchange = (e) => {
+    state.sim.instant_tradein = e.target.checked;
+    triggerSim();
+  };
+  document.getElementById("btn-reset-sim").onclick = () => {
+    state.sim.monthly_savings = state.dashboard.settings.monthly_savings;
+    state.sim.private_discount_pct = 0;
+    state.sim.instant_tradein = false;
+    loadDashboard();
+  };
+
+  // Monitor filters & actions
+  document.getElementById("price-chart-wish-select").onchange = (e) => {
+    state.selectedChartWishId = Number(e.target.value);
+    renderPriceHistorySelector(state.dashboard.wishlist, state.dashboard.price_history);
+  };
+  document.getElementById("listings-filter-status").onchange = () => {
+    renderListings(state.dashboard.listings);
+  };
+  document.getElementById("btn-check-all-watches").onclick = async () => {
+    toast("Prüfe alle aktiven Suchprofile...");
+    const res = await api("/api/watches/check-all", { method: "POST", body: "{}" });
+    toast(res.message || `${res.checked} Suchprofile geprüft.`);
+    await loadDashboard();
+  };
+
+  // Settings form
+  document.getElementById("settings-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const payload = {};
+    for (const [k, v] of fd.entries()) {
+      payload[k] = Number(v);
+    }
+    await api("/api/settings", { method: "POST", body: JSON.stringify(payload) });
+    state.sim.monthly_savings = payload.monthly_savings;
+    toast("Budget & Regeln gespeichert!");
+    await loadDashboard();
+  };
+
+  // Data management
+  const clearAll = async () => {
+    await api("/api/demo/clear", { method: "POST", body: "{}" });
+    state.sim.monthly_savings = null;
+    toast("Alle Daten geleert — du kannst jetzt dein eigenes Setup aufbauen.");
+    await loadDashboard();
+  };
+  document.getElementById("btn-clear-demo").onclick = clearAll;
+  document.getElementById("btn-clear-all").onclick = clearAll;
+  document.getElementById("btn-reset-demo").onclick = async () => {
+    await api("/api/demo/reset", { method: "POST", body: "{}" });
+    state.sim.monthly_savings = null;
+    toast("Demo-Beispieldaten wiederhergestellt.");
+    await loadDashboard();
+  };
+  document.getElementById("btn-export-json").onclick = async () => {
+    const data = await api("/api/export");
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `gearradar-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  document.getElementById("btn-import-json").onclick = () => {
+    document.getElementById("import-json-file").click();
+  };
+  document.getElementById("import-json-file").onchange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      await api("/api/import", { method: "POST", body: JSON.stringify(data) });
+      state.sim.monthly_savings = null;
+      toast("Backup erfolgreich importiert!");
+      await loadDashboard();
+    } catch (err) {
+      toast(`Import fehlgeschlagen: ${err.message}`);
+    } finally {
+      e.target.value = "";
+    }
+  };
+}
+
+initEvents();
+loadDashboard().catch((err) => toast(`Fehler beim Laden: ${err.message}`));

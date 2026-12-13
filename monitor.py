@@ -1,0 +1,658 @@
+"""Used-market monitoring, feed polling, search-link builder, and quick-paste parser."""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import statistics
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime
+from typing import Any
+
+
+def build_platform_links(
+    query: str,
+    min_price: float | None = None,
+    max_price: float | None = None,
+) -> list[dict[str, str]]:
+    q_enc = urllib.parse.quote_plus(query.strip())
+    q_slug = urllib.parse.quote(query.strip().lower().replace(" ", "-"))
+    min_p = int(min_price) if min_price else ""
+    max_p = int(max_price) if max_price else ""
+
+    ka_price_part = f"preis:{min_p}:{max_p}/" if (min_p or max_p) else ""
+    ka_url = f"https://www.kleinanzeigen.de/s-foto/{ka_price_part}{q_slug}/k0c245"
+
+    ebay_params = {
+        "_nkw": query.strip(),
+        "LH_ItemCondition": "3000",  # Gebraucht
+        "_sop": "10",  # Neueste zuerst
+    }
+    if min_p:
+        ebay_params["_udlo"] = str(min_p)
+    if max_p:
+        ebay_params["_udhi"] = str(max_p)
+    ebay_url = "https://www.ebay.de/sch/i.html?" + urllib.parse.urlencode(ebay_params)
+
+    ebay_sold_params = {
+        "_nkw": query.strip(),
+        "LH_ItemCondition": "3000",
+        "LH_Sold": "1",
+        "LH_Complete": "1",
+    }
+    ebay_sold_url = "https://www.ebay.de/sch/i.html?" + urllib.parse.urlencode(ebay_sold_params)
+
+    mpb_url = f"https://www.mpb.com/de-de/suchen?q={q_enc}"
+    calumet_url = f"https://www.calumetphoto.de/search?q={q_enc}"
+    dslr_url = f"https://www.google.com/search?q={urllib.parse.quote_plus('site:dslr-forum.de ' + query.strip())}"
+
+    return [
+        {"platform": "Kleinanzeigen", "label": "Kleinanzeigen (Foto)", "url": ka_url},
+        {"platform": "MPB", "label": "MPB DE (12 Mon. Garantie)", "url": mpb_url},
+        {"platform": "eBay.de", "label": "eBay.de Gebraucht (Neu)", "url": ebay_url},
+        {"platform": "eBay Verkauft", "label": "eBay Verkauft (Marktwert)", "url": ebay_sold_url},
+        {"platform": "Calumet", "label": "Calumet Gebraucht", "url": calumet_url},
+        {"platform": "DSLR-Forum", "label": "DSLR-Forum Biete", "url": dslr_url},
+    ]
+
+
+def build_tradein_links(query: str) -> list[dict[str, str]]:
+    """Build quick quote-check links for German camera buyback portals."""
+    q_enc = urllib.parse.quote_plus(query.strip())
+    return [
+        {"portal": "MPB", "label": "MPB Ankauf ↗", "url": f"https://www.mpb.com/de-de/suchen?q={q_enc}"},
+        {"portal": "Calumet", "label": "Calumet Ankauf ↗", "url": f"https://www.calumetphoto.de/ankauf"},
+        {"portal": "Rebuy", "label": "Rebuy Ankauf ↗", "url": f"https://www.rebuy.de/verkaufen/suche?q={q_enc}"},
+    ]
+
+
+def _parse_german_number(raw: str) -> float | None:
+    cleaned = raw.strip().replace(" ", "")
+    # Handle 1.540,50 or 1.540 or 1540,- or 1540,00
+    cleaned = cleaned.replace(",-", "").replace(".-", "")
+    if "." in cleaned and "," in cleaned:
+        cleaned = cleaned.replace(".", "").replace(",", ".")
+    elif "." in cleaned:
+        # e.g. 1.540 -> thousand separator if 3 digits after dot
+        parts = cleaned.split(".")
+        if len(parts[-1]) == 3 and len(parts[0]) >= 1:
+            cleaned = "".join(parts)
+    elif "," in cleaned:
+        cleaned = cleaned.replace(",", ".")
+    try:
+        return float(cleaned)
+    except ValueError:
+        return None
+
+
+def extract_price_from_text(text: str) -> float | None:
+    patterns = [
+        r"(?:VB\s*)?(\d{1,3}(?:\.\d{3})*(?:,\d{1,2}|,-)?|\d+(?:,\d{1,2}|,-)?)\s*(?:€|EUR|Euro)",
+        r"(?:€|EUR)\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2}|,-)?|\d+(?:,\d{1,2}|,-)?)",
+    ]
+    for pat in patterns:
+        m = re.search(pat, text, flags=re.IGNORECASE)
+        if m:
+            val = _parse_german_number(m.group(1))
+            if val is not None and val > 0:
+                return round(val, 2)
+    return None
+
+
+def extract_shutter_count(text: str) -> int | None:
+    m = re.search(
+        r"(\d{1,3}(?:[.,]\d{3})*|\d+)\s*(k)?\s*(?:Auslösungen|Ausloesungen|Klicks|Clicks|Shutter(?:\s*Count)?|Bilder)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not m:
+        return None
+    raw_num = m.group(1).replace(".", "").replace(",", "")
+    try:
+        val = int(raw_num)
+        if m.group(2) and m.group(2).lower() == "k":
+            val *= 1000
+        return val
+    except ValueError:
+        return None
+
+
+def parse_listing_text(raw_text: str) -> dict[str, Any]:
+    """Parse pasted listing text or URL into structured fields."""
+    text = raw_text.strip()
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+
+    url_match = re.search(r"https?://[^\s<>\"']+", text)
+    url = url_match.group(0) if url_match else ""
+
+    lower = text.lower()
+    platform = "Sonstige"
+    if "kleinanzeigen" in lower:
+        platform = "Kleinanzeigen"
+    elif "mpb.com" in lower or "mpb" in lower:
+        platform = "MPB"
+    elif "ebay." in lower:
+        platform = "eBay.de"
+    elif "calumet" in lower:
+        platform = "Calumet"
+    elif "dslr-forum" in lower:
+        platform = "DSLR-Forum"
+
+    seller_type = "Privat"
+    if platform in ("MPB", "Calumet") or any(
+        kw in lower for kw in ("händler", "gewährleistung", "garantie vom händler", "mwst", "rebuy")
+    ):
+        seller_type = "Händler"
+
+    condition = "Sehr gut"
+    if any(kw in lower for kw in ("wie neu", "ausgezeichnet", "neuwertig", "mint", "ovp unbenutzt")):
+        condition = "Wie neu"
+    elif any(kw in lower for kw in ("stark gebraucht", "deutliche spuren", "abgenutzt")):
+        condition = "Stark gebraucht"
+    elif re.search(r"\bgut\b", lower) and "sehr gut" not in lower:
+        condition = "Gut"
+
+    price = extract_price_from_text(text) or 0.0
+    shutter_count = extract_shutter_count(text)
+
+    shipping = 0.0
+    ship_match = re.search(
+        r"(?:\+|zzgl\.?|versand[:\s]*)\s*(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:€|eur)",
+        lower,
+    )
+    if ship_match and "inkl" not in lower:
+        shipping = _parse_german_number(ship_match.group(1)) or 0.0
+
+    # Pick first non-URL line as title
+    title = "Gebraucht-Angebot"
+    for ln in lines:
+        if not ln.startswith("http"):
+            title = ln[:140]
+            break
+
+    return {
+        "title": title,
+        "platform": platform,
+        "seller_type": seller_type,
+        "price": price,
+        "shipping": round(shipping, 2),
+        "condition": condition,
+        "shutter_count": shutter_count,
+        "url": url,
+    }
+
+
+def record_listing_and_alert(
+    conn: sqlite3.Connection,
+    data: dict[str, Any],
+    now: datetime | None = None,
+) -> tuple[int, bool]:
+    """Insert or update a listing, log price history, and emit alerts on deals or price drops."""
+    now = now or datetime.now()
+    iso_now = now.isoformat(timespec="seconds")
+
+    title = (data.get("title") or "Angebot").strip()
+    platform = data.get("platform") or "Kleinanzeigen"
+    seller_type = data.get("seller_type") or ("Händler" if platform in ("MPB", "Calumet") else "Privat")
+    price = float(data.get("price") or 0.0)
+    shipping = float(data.get("shipping") or 0.0)
+    condition = data.get("condition") or "Sehr gut"
+    shutter_count = data.get("shutter_count")
+    location = data.get("location") or ""
+    url = data.get("url") or ""
+    external_id = data.get("external_id") or ""
+    watch_id = data.get("watch_id")
+    wishlist_item_id = data.get("wishlist_item_id")
+    notes = data.get("notes") or ""
+    status = data.get("status") or "neu"
+
+    existing = None
+    if external_id:
+        existing = conn.execute(
+            "SELECT * FROM listings WHERE external_id = ? AND platform = ?",
+            (external_id, platform),
+        ).fetchone()
+    elif url and watch_id:
+        existing = conn.execute(
+            "SELECT * FROM listings WHERE url = ? AND watch_id = ?",
+            (url, watch_id),
+        ).fetchone()
+
+    target_price = None
+    if wishlist_item_id:
+        w_row = conn.execute(
+            "SELECT target_price FROM wishlist_items WHERE id = ?", (wishlist_item_id,)
+        ).fetchone()
+        if w_row:
+            target_price = float(w_row["target_price"])
+    elif watch_id:
+        wt_row = conn.execute(
+            "SELECT max_price, wishlist_item_id FROM watches WHERE id = ?", (watch_id,)
+        ).fetchone()
+        if wt_row:
+            if not wishlist_item_id and wt_row["wishlist_item_id"]:
+                wishlist_item_id = wt_row["wishlist_item_id"]
+            if wt_row["max_price"]:
+                target_price = float(wt_row["max_price"])
+
+    total_cost = price + shipping
+    is_alert = 1 if (target_price and total_cost <= target_price) else 0
+    created_new = False
+
+    if existing:
+        old_price = float(existing["price"])
+        listing_id = int(existing["id"])
+        conn.execute(
+            """
+            UPDATE listings
+            SET price = ?, shipping = ?, title = ?, condition = ?,
+                shutter_count = COALESCE(?, shutter_count),
+                last_seen_at = ?, is_alert = MAX(is_alert, ?)
+            WHERE id = ?
+            """,
+            (price, shipping, title, condition, shutter_count, iso_now, is_alert, listing_id),
+        )
+        if abs(price - old_price) >= 1.0:
+            conn.execute(
+                """
+                INSERT INTO price_history (listing_id, wishlist_item_id, watch_id, price, source, recorded_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (listing_id, wishlist_item_id, watch_id, price, platform, iso_now),
+            )
+            if price < old_price:
+                drop = old_price - price
+                conn.execute(
+                    """
+                    INSERT INTO alerts (type, title, message, related_id, is_read, created_at)
+                    VALUES (?, ?, ?, ?, 0, ?)
+                    """,
+                    (
+                        "price_drop",
+                        f"Preissturz (-{drop:.0f} €): {title}",
+                        f"Auf {platform} von {old_price:.0f} € auf {price:.0f} € gesunken.",
+                        listing_id,
+                        iso_now,
+                    ),
+                )
+    else:
+        created_new = True
+        cur = conn.execute(
+            """
+            INSERT INTO listings (
+                watch_id, wishlist_item_id, title, platform, seller_type,
+                price, shipping, condition, shutter_count, location, url,
+                external_id, status, is_alert, notes, first_seen_at, last_seen_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                watch_id,
+                wishlist_item_id,
+                title,
+                platform,
+                seller_type,
+                price,
+                shipping,
+                condition,
+                shutter_count,
+                location,
+                url,
+                external_id,
+                status,
+                is_alert,
+                notes,
+                iso_now,
+                iso_now,
+            ),
+        )
+        listing_id = cur.lastrowid
+        conn.execute(
+            """
+            INSERT INTO price_history (listing_id, wishlist_item_id, watch_id, price, source, recorded_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (listing_id, wishlist_item_id, watch_id, price, platform, iso_now),
+        )
+        if is_alert:
+            conn.execute(
+                """
+                INSERT INTO alerts (type, title, message, related_id, is_read, created_at)
+                VALUES (?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    "new_deal",
+                    f"Zielpreis-Treffer: {title} ({total_cost:.0f} €)",
+                    f"Neues Angebot auf {platform} innerhalb deines Zielpreises ({target_price:.0f} €).",
+                    listing_id,
+                    iso_now,
+                ),
+            )
+
+    conn.commit()
+    return listing_id, created_new
+
+
+def _matches_watch_filters(
+    title: str,
+    price: float | None,
+    min_price: float | None,
+    max_price: float | None,
+    exclude_keywords: str,
+) -> bool:
+    if price is None or price <= 0:
+        return False
+    if min_price and price < float(min_price):
+        return False
+    if max_price and price > float(max_price) * 1.25:
+        # Keep slightly above max_price for market average & negotiation analysis, discard extreme outliers
+        return False
+    lower = title.lower()
+    for kw in (exclude_keywords or "").split(","):
+        k = kw.strip().lower()
+        if k and k in lower:
+            return False
+    return True
+
+
+def parse_feed_payload(
+    raw_bytes: bytes,
+    content_type: str,
+    watch: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Parse RSS, Atom, or JSON feeds into candidate listing dicts."""
+    text = raw_bytes.decode("utf-8", errors="replace").strip()
+    results: list[dict[str, Any]] = []
+
+    min_p = watch.get("min_price")
+    max_p = watch.get("max_price")
+    excludes = watch.get("exclude_keywords") or ""
+    default_platform = watch.get("platform") if watch.get("platform") != "Alle" else "RSS/Feed"
+
+    # 1. JSON feed / API
+    if "json" in content_type.lower() or text.startswith("{") or text.startswith("["):
+        try:
+            payload = json.loads(text)
+            items = payload if isinstance(payload, list) else payload.get("items") or payload.get("results") or []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                title = str(item.get("title") or item.get("name") or "").strip()
+                raw_price = item.get("price")
+                price = float(raw_price) if isinstance(raw_price, (int, float)) else extract_price_from_text(
+                    f"{title} {item.get('description', '')} {raw_price or ''}"
+                )
+                if not _matches_watch_filters(title, price, min_p, max_p, excludes):
+                    continue
+                results.append(
+                    {
+                        "title": title[:160],
+                        "price": price,
+                        "shipping": float(item.get("shipping") or 0),
+                        "url": str(item.get("url") or item.get("link") or ""),
+                        "external_id": str(item.get("id") or item.get("guid") or item.get("url") or title[:80]),
+                        "platform": str(item.get("platform") or default_platform),
+                        "seller_type": str(item.get("seller_type") or "Privat"),
+                        "condition": str(item.get("condition") or "Sehr gut"),
+                        "shutter_count": item.get("shutter_count") or extract_shutter_count(title),
+                    }
+                )
+            return results
+        except (json.JSONDecodeError, TypeError, ValueError):
+            pass
+
+    # 2. RSS / Atom XML
+    if "<rss" in text.lower() or "<feed" in text.lower() or text.startswith("<?xml"):
+        try:
+            root = ET.fromstring(text)
+            # RSS <item>
+            for node in root.findall(".//item"):
+                title = (node.findtext("title") or "").strip()
+                desc = (node.findtext("description") or "").strip()
+                link = (node.findtext("link") or "").strip()
+                guid = (node.findtext("guid") or link or title[:80]).strip()
+                price = extract_price_from_text(f"{title} {desc}")
+                if not _matches_watch_filters(title, price, min_p, max_p, excludes):
+                    continue
+                results.append(
+                    {
+                        "title": title[:160],
+                        "price": price,
+                        "shipping": 0.0,
+                        "url": link,
+                        "external_id": guid,
+                        "platform": default_platform,
+                        "seller_type": "Händler" if default_platform in ("MPB", "Calumet") else "Privat",
+                        "condition": "Sehr gut",
+                        "shutter_count": extract_shutter_count(f"{title} {desc}"),
+                    }
+                )
+            # Atom <entry>
+            ns = {"atom": "http://www.w3.org/2005/Atom"}
+            for node in root.findall(".//atom:entry", ns) + root.findall(".//entry"):
+                title = (node.findtext("atom:title", namespaces=ns) or node.findtext("title") or "").strip()
+                summary = (node.findtext("atom:summary", namespaces=ns) or node.findtext("summary") or "").strip()
+                link_el = node.find("atom:link", ns) or node.find("link")
+                link = link_el.attrib.get("href", "") if link_el is not None else ""
+                guid = (node.findtext("atom:id", namespaces=ns) or node.findtext("id") or link or title[:80]).strip()
+                price = extract_price_from_text(f"{title} {summary}")
+                if not _matches_watch_filters(title, price, min_p, max_p, excludes):
+                    continue
+                results.append(
+                    {
+                        "title": title[:160],
+                        "price": price,
+                        "shipping": 0.0,
+                        "url": link,
+                        "external_id": guid,
+                        "platform": default_platform,
+                        "seller_type": "Privat",
+                        "condition": "Sehr gut",
+                        "shutter_count": extract_shutter_count(f"{title} {summary}"),
+                    }
+                )
+            return results
+        except ET.ParseError:
+            pass
+
+    return results
+
+
+def check_watch_feed(conn: sqlite3.Connection, watch_id: int) -> dict[str, Any]:
+    """Run an HTTP check for a watch that has a feed_url configured. Never bypasses bot gates."""
+    row = conn.execute("SELECT * FROM watches WHERE id = ?", (watch_id,)).fetchone()
+    if not row:
+        return {"ok": False, "status": "error", "message": "Suchprofil nicht gefunden."}
+
+    watch = dict(row)
+    iso_now = datetime.now().isoformat(timespec="seconds")
+    feed_url = (watch.get("feed_url") or "").strip()
+
+    if not feed_url:
+        msg = "Keine automatische Feed-URL hinterlegt — nutze 1-Klick-Suchlinks oder Quick-Import."
+        conn.execute(
+            "UPDATE watches SET last_checked_at = ?, last_status = 'manual', last_message = ? WHERE id = ?",
+            (iso_now, msg, watch_id),
+        )
+        conn.commit()
+        return {"ok": True, "status": "manual", "message": msg, "new_count": 0}
+
+    req = urllib.request.Request(
+        feed_url,
+        headers={
+            "User-Agent": "GearRadar/1.0 (Personal Camera Market Monitor)",
+            "Accept": "application/rss+xml, application/atom+xml, application/json, text/xml, */*",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            ctype = resp.headers.get("Content-Type", "")
+            raw = resp.read(2 * 1024 * 1024)
+    except urllib.error.HTTPError as exc:
+        status = "blocked" if exc.code in (401, 403, 429) else "error"
+        msg = (
+            f"Plattform hat automatischen Abruf blockiert (HTTP {exc.code}). Bitte 1-Klick-Suchlink öffnen."
+            if status == "blocked"
+            else f"HTTP-Fehler {exc.code} beim Abruf."
+        )
+        conn.execute(
+            "UPDATE watches SET last_checked_at = ?, last_status = ?, last_message = ? WHERE id = ?",
+            (iso_now, status, msg, watch_id),
+        )
+        conn.commit()
+        return {"ok": False, "status": status, "message": msg, "new_count": 0}
+    except Exception as exc:  # network/offline/timeout
+        msg = f"Abruf nicht möglich ({type(exc).__name__}: {str(exc)[:100]})."
+        conn.execute(
+            "UPDATE watches SET last_checked_at = ?, last_status = 'error', last_message = ? WHERE id = ?",
+            (iso_now, msg, watch_id),
+        )
+        conn.commit()
+        return {"ok": False, "status": "error", "message": msg, "new_count": 0}
+
+    candidates = parse_feed_payload(raw, ctype, watch)
+    new_count = 0
+    for cand in candidates:
+        cand["watch_id"] = watch_id
+        cand["wishlist_item_id"] = watch.get("wishlist_item_id")
+        _, created = record_listing_and_alert(conn, cand)
+        if created:
+            new_count += 1
+
+    msg = f"{len(candidates)} passende Angebote geprüft, {new_count} neu erfasst."
+    conn.execute(
+        "UPDATE watches SET last_checked_at = ?, last_status = 'ok', last_message = ? WHERE id = ?",
+        (iso_now, msg, watch_id),
+    )
+    conn.commit()
+    return {"ok": True, "status": "ok", "message": msg, "new_count": new_count, "total_matched": len(candidates)}
+
+
+DEFAULT_SOLD_EXCLUDES = "defekt, bastler, leerkarton, nur karton, nur ovp, ovp leer, ersatzteil, anleitung, dummy, kaputt"
+
+
+def build_ebay_sold_url(
+    query: str,
+    min_price: float | None = None,
+    max_price: float | None = None,
+) -> str:
+    params = {
+        "_nkw": query.strip(),
+        "LH_ItemCondition": "3000",
+        "LH_Sold": "1",
+        "LH_Complete": "1",
+        "_sop": "13",  # Zuletzt verkauft zuerst
+        "_ipg": "60",  # Genug Ergebnisse für die letzten 50 Verkäufe
+    }
+    if min_price:
+        params["_udlo"] = str(int(min_price))
+    if max_price:
+        params["_udhi"] = str(int(max_price))
+    return "https://www.ebay.de/sch/i.html?" + urllib.parse.urlencode(params)
+
+
+def _is_excluded_sold_title(title: str, exclude_keywords: str) -> bool:
+    lower = title.lower()
+    if not lower or "shop on ebay" in lower or "ergebnis" == lower:
+        return True
+    for kw in (exclude_keywords or DEFAULT_SOLD_EXCLUDES).split(","):
+        k = kw.strip().lower()
+        if k and k in lower:
+            return True
+    return False
+
+
+def parse_ebay_sold_text(
+    raw_text: str,
+    min_price: float | None = None,
+    exclude_keywords: str = DEFAULT_SOLD_EXCLUDES,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Parse copied text from eBay.de 'Verkauft' search results or simple price lines."""
+    lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+    items: list[dict[str, Any]] = []
+    current_date = ""
+    pending_title = ""
+
+    noise_prefixes = (
+        "verkauft",
+        "beendet",
+        "sofort-kaufen",
+        "preisvorschlag",
+        "gewerblich",
+        "privat",
+        "aus ",
+        "lieferung",
+        "abholung",
+        "wird in neuem fenster",
+        "neues angebot",
+        "inkl.",
+        "zzgl.",
+        "+ eur",
+        "+eur",
+        "kostenloser versand",
+        "gratis",
+        "gebote",
+    )
+
+    for ln in lines:
+        low = ln.lower()
+        date_m = re.search(r"(?:Verkauft|Beendet)\s+([0-9]{1,2}\.\s*[A-Za-zäöüÄÖÜ]+\.?\s*[0-9]{4})", ln, re.IGNORECASE)
+        if date_m:
+            current_date = date_m.group(1)
+            continue
+
+        # Check if this line is a shipping line for the previous item
+        if items and (low.startswith("+") or "versand" in low or "kostenloser versand" in low):
+            if "kostenlos" not in low:
+                sh = extract_price_from_text(ln)
+                if sh and sh < 80:
+                    items[-1]["shipping"] = sh
+            continue
+
+        price = extract_price_from_text(ln)
+        if price is not None and not low.startswith("+"):
+            # Could be price-only line ("EUR 1.040,00") or "Title 1.040 €"
+            stripped_title = re.sub(
+                r"(?:EUR|€|Euro)?\s*\d{1,3}(?:\.\d{3})*(?:,\d{1,2}|,-)?\s*(?:EUR|€|Euro)?",
+                "",
+                ln,
+                flags=re.IGNORECASE,
+            ).strip(" -·|")
+            title = stripped_title if len(stripped_title) >= 5 else pending_title
+            if title and not _is_excluded_sold_title(title, exclude_keywords):
+                if not min_price or price >= float(min_price):
+                    items.append(
+                        {
+                            "title": title[:160],
+                            "sold_price": price,
+                            "shipping": 0.0,
+                            "sold_date": current_date,
+                            "url": "",
+                            "source": "eBay Verkauft",
+                        }
+                    )
+            pending_title = ""
+            continue
+
+        if not any(low.startswith(p) for p in noise_prefixes) and len(ln) >= 6:
+            pending_title = ln
+
+    return items[:limit]
+
+
+def summarize_sold_comps(comps: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compute count, mean, median, min, max for included sold comparables."""
+    prices = [float(c["sold_price"]) for c in comps if c.get("included", 1) and float(c.get("sold_price") or 0) > 0]
+    if not prices:
+        return {"count": 0, "mean": 0.0, "median": 0.0, "min": 0.0, "max": 0.0}
+    return {
+        "count": len(prices),
+        "mean": round(statistics.mean(prices), 2),
+        "median": round(statistics.median(prices), 2),
+        "min": round(min(prices), 2),
+        "max": round(max(prices), 2),
+    }
