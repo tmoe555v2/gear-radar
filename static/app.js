@@ -1623,7 +1623,7 @@ function initEvents() {
   document.getElementById("btn-reset-demo").onclick = async () => {
     await api("/api/demo/reset", { method: "POST", body: "{}" });
     state.sim.monthly_savings = null;
-    toast("Demo-Beispieldaten wiederhergestellt.");
+    toast("Integrierter Speicherstand geladen.");
     await loadDashboard();
   };
   document.getElementById("btn-export-json").onclick = async () => {

@@ -20,6 +20,7 @@ from db import (
     clear_all_data,
     get_connection,
     get_settings,
+    import_state,
     init_db,
     reset_to_demo_data,
     update_settings,
@@ -261,148 +262,7 @@ def make_handler(state: GearRadarState):
                 with DB_LOCK:
                     conn = state.conn()
                     try:
-                        clear_all_data(conn)
-                        if isinstance(body.get("settings"), dict):
-                            update_settings(conn, {**body["settings"], "is_demo": False})
-                        for row in body.get("inventory") or []:
-                            conn.execute(
-                                """
-                                INSERT INTO inventory_items (
-                                    id, name, brand, category, condition, purchase_price,
-                                    estimated_private_price, estimated_tradein_price, sold_price,
-                                    selling_channel, status, usage_frequency, is_legacy_model,
-                                    expected_days_to_sell, listed_at, sold_at, notes, created_at
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                """,
-                                (
-                                    row.get("id"),
-                                    row.get("name", "Unbenannt"),
-                                    row.get("brand", ""),
-                                    row.get("category", "Kamera"),
-                                    row.get("condition", "Sehr gut"),
-                                    float(row.get("purchase_price") or 0),
-                                    float(row.get("estimated_private_price") or 0),
-                                    float(row.get("estimated_tradein_price") or 0),
-                                    row.get("sold_price"),
-                                    row.get("selling_channel", "Unentschieden"),
-                                    row.get("status", "geplant"),
-                                    row.get("usage_frequency", "selten"),
-                                    1 if row.get("is_legacy_model") else 0,
-                                    int(row.get("expected_days_to_sell") or 21),
-                                    row.get("listed_at"),
-                                    row.get("sold_at"),
-                                    row.get("notes", ""),
-                                    row.get("created_at") or now_iso,
-                                ),
-                            )
-                        for row in body.get("wishlist") or []:
-                            linked = row.get("linked_inventory_ids") or []
-                            linked_str = linked if isinstance(linked, str) else json.dumps(linked)
-                            conn.execute(
-                                """
-                                INSERT INTO wishlist_items (
-                                    id, name, brand, category, priority, target_price, market_avg_price,
-                                    new_price, preferred_condition, max_shutter_count, linked_inventory_ids,
-                                    status, purchased_price, purchased_at, notes, created_at
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                """,
-                                (
-                                    row.get("id"),
-                                    row.get("name", "Wunsch-Gear"),
-                                    row.get("brand", ""),
-                                    row.get("category", "Kamera"),
-                                    int(row.get("priority") or 2),
-                                    float(row.get("target_price") or 0),
-                                    float(row.get("market_avg_price") or 0),
-                                    float(row.get("new_price") or 0),
-                                    row.get("preferred_condition", "Sehr gut"),
-                                    row.get("max_shutter_count"),
-                                    linked_str,
-                                    row.get("status", "aktiv"),
-                                    row.get("purchased_price"),
-                                    row.get("purchased_at"),
-                                    row.get("notes", ""),
-                                    row.get("created_at") or now_iso,
-                                ),
-                            )
-                        for row in body.get("watches") or []:
-                            conn.execute(
-                                """
-                                INSERT INTO watches (
-                                    id, wishlist_item_id, query, platform, feed_url, max_price, min_price,
-                                    exclude_keywords, active, last_checked_at, last_status, last_message, created_at
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                """,
-                                (
-                                    row.get("id"),
-                                    row.get("wishlist_item_id"),
-                                    row.get("query", ""),
-                                    row.get("platform", "Alle"),
-                                    row.get("feed_url", ""),
-                                    row.get("max_price"),
-                                    float(row.get("min_price") or 50),
-                                    row.get("exclude_keywords", ""),
-                                    1 if row.get("active", 1) else 0,
-                                    row.get("last_checked_at"),
-                                    row.get("last_status", "neu"),
-                                    row.get("last_message", ""),
-                                    row.get("created_at") or now_iso,
-                                ),
-                            )
-                        for row in body.get("listings") or []:
-                            conn.execute(
-                                """
-                                INSERT INTO listings (
-                                    id, watch_id, wishlist_item_id, title, platform, seller_type,
-                                    price, shipping, condition, shutter_count, location, url,
-                                    external_id, status, is_alert, notes, first_seen_at, last_seen_at
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                """,
-                                (
-                                    row.get("id"),
-                                    row.get("watch_id"),
-                                    row.get("wishlist_item_id"),
-                                    row.get("title", "Angebot"),
-                                    row.get("platform", "Kleinanzeigen"),
-                                    row.get("seller_type", "Privat"),
-                                    float(row.get("price") or 0),
-                                    float(row.get("shipping") or 0),
-                                    row.get("condition", "Sehr gut"),
-                                    row.get("shutter_count"),
-                                    row.get("location", ""),
-                                    row.get("url", ""),
-                                    row.get("external_id", ""),
-                                    row.get("status", "neu"),
-                                    1 if row.get("is_alert") else 0,
-                                    row.get("notes", ""),
-                                    row.get("first_seen_at") or now_iso,
-                                    row.get("last_seen_at") or now_iso,
-                                ),
-                            )
-                        for row in body.get("sold_comps") or []:
-                            conn.execute(
-                                """
-                                INSERT INTO sold_comps (
-                                    id, target_type, target_id, query, title, sold_price,
-                                    shipping, sold_date, url, source, included, created_at
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                """,
-                                (
-                                    row.get("id"),
-                                    row.get("target_type", "wishlist"),
-                                    row.get("target_id"),
-                                    row.get("query", ""),
-                                    row.get("title", ""),
-                                    float(row.get("sold_price") or 0),
-                                    float(row.get("shipping") or 0),
-                                    row.get("sold_date", ""),
-                                    row.get("url", ""),
-                                    row.get("source", "eBay Verkauft"),
-                                    1 if row.get("included", 1) else 0,
-                                    row.get("created_at") or now_iso,
-                                ),
-                            )
-                        conn.commit()
+                        import_state(conn, body)
                     finally:
                         conn.close()
                 self._send_json({"ok": True})

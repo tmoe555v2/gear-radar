@@ -99,12 +99,12 @@
   };
 
   const DEFAULT_SETTINGS = {
-    current_budget: 550,
-    monthly_savings: 250,
-    safety_buffer: 150,
+    current_budget: 0,
+    monthly_savings: 100,
+    safety_buffer: 0,
     warranty_risk_premium_pct: 10,
     monitor_interval_min: 30,
-    is_demo: true,
+    is_demo: false,
   };
 
   const CONDITION_PORTAL_RATES = {
@@ -122,293 +122,188 @@
     return d.toISOString().slice(0, 19);
   };
 
-  function createDemoStore() {
+  const INTEGRATED_SAVE_STATE = {
+    exported_at: "2026-12-13T20:00:18",
+    settings: {
+      current_budget: 0,
+      monthly_savings: 100,
+      safety_buffer: 0,
+      warranty_risk_premium_pct: 10,
+      monitor_interval_min: 30,
+      is_demo: false,
+    },
+    inventory: [
+      {
+        id: 6,
+        name: "Fuji Xt3",
+        brand: "",
+        category: "Kamera",
+        condition: "Sehr gut",
+        purchase_price: 0,
+        estimated_private_price: 600,
+        estimated_tradein_price: 0,
+        sold_price: null,
+        selling_channel: "Unentschieden",
+        status: "geplant",
+        usage_frequency: "selten",
+        is_legacy_model: 0,
+        expected_days_to_sell: 30,
+        listed_at: null,
+        sold_at: null,
+        notes: "",
+        created_at: "2026-12-13T13:33:41",
+      },
+      {
+        id: 7,
+        name: "SIGMA 18–50mm F2.8 DC DN (FUJIFILM X MOUNT)",
+        brand: "",
+        category: "Kamera",
+        condition: "Wie neu",
+        purchase_price: 0,
+        estimated_private_price: 400,
+        estimated_tradein_price: 0,
+        sold_price: null,
+        selling_channel: "Unentschieden",
+        status: "geplant",
+        usage_frequency: "nie",
+        is_legacy_model: 0,
+        expected_days_to_sell: 21,
+        listed_at: null,
+        sold_at: null,
+        notes: "",
+        created_at: "2026-12-13T13:38:55",
+      },
+      {
+        id: 8,
+        name: "FUJINON  XF23mmF2 R WR",
+        brand: "",
+        category: "Objektiv",
+        condition: "Wie neu",
+        purchase_price: 0,
+        estimated_private_price: 250,
+        estimated_tradein_price: 0,
+        sold_price: null,
+        selling_channel: "Unentschieden",
+        status: "geplant",
+        usage_frequency: "nie",
+        is_legacy_model: 0,
+        expected_days_to_sell: 21,
+        listed_at: null,
+        sold_at: null,
+        notes: "",
+        created_at: "2026-12-13T14:20:26",
+      },
+    ],
+    wishlist: [
+      {
+        id: 5,
+        name: "Sony Alpha 7 S3",
+        brand: "",
+        category: "Kamera",
+        priority: 1,
+        target_price: 2000,
+        market_avg_price: 0,
+        new_price: 0,
+        preferred_condition: "Sehr gut",
+        max_shutter_count: null,
+        linked_inventory_ids: [],
+        status: "aktiv",
+        purchased_price: null,
+        purchased_at: null,
+        notes: "",
+        created_at: "2026-12-13T13:28:29",
+      },
+      {
+        id: 6,
+        name: "Sigma 24-70mm F2.8 DG DN Art",
+        brand: "",
+        category: "Kamera",
+        priority: 1,
+        target_price: 700,
+        market_avg_price: 0,
+        new_price: 0,
+        preferred_condition: "Sehr gut",
+        max_shutter_count: null,
+        linked_inventory_ids: [],
+        status: "aktiv",
+        purchased_price: null,
+        purchased_at: null,
+        notes: "",
+        created_at: "2026-12-13T14:22:01",
+      },
+    ],
+    watches: [
+      {
+        id: 5,
+        wishlist_item_id: 5,
+        query: "Sony Alpha 7 S3",
+        platform: "Alle",
+        feed_url: "",
+        max_price: 2100,
+        min_price: 1000,
+        exclude_keywords: "defekt, bastler, ovp, karton, ersatzteil",
+        active: 1,
+        last_checked_at: "2026-12-13T14:18:52",
+        last_status: "manual",
+        last_message: "Keine automatische Feed-URL hinterlegt — nutze 1-Klick-Suchlinks oder Quick-Import.",
+        created_at: "2026-12-13T13:28:29",
+      },
+      {
+        id: 6,
+        wishlist_item_id: 6,
+        query: "Sigma 24-70mm F2.8 DG DN Art",
+        platform: "Alle",
+        feed_url: "",
+        max_price: 735,
+        min_price: 350,
+        exclude_keywords: "defekt, bastler, ovp, karton, ersatzteil",
+        active: 1,
+        last_checked_at: null,
+        last_status: "neu",
+        last_message: "Automatisch aus Wunschliste erstellt",
+        created_at: "2026-12-13T14:22:01",
+      },
+    ],
+    listings: [],
+    sold_comps: [],
+    price_history: [],
+    alerts: [],
+  };
+
+  function buildStoreFromPayload(payload) {
+    const src = payload && typeof payload === "object" ? payload : {};
+    const allIds = [];
+    for (const arr of [src.inventory, src.wishlist, src.watches, src.listings, src.sold_comps, src.price_history, src.alerts]) {
+      if (Array.isArray(arr)) {
+        for (const item of arr) {
+          if (item && Number.isFinite(Number(item.id))) allIds.push(Number(item.id));
+        }
+      }
+    }
+    const maxId = allIds.length ? Math.max(...allIds) : 100;
     return {
-      nextId: 100,
-      settings: { ...DEFAULT_SETTINGS },
-      inventory: [
-        {
-          id: 1,
-          name: "Sony Alpha 7 III (Body)",
-          brand: "Sony",
-          category: "Kamera",
-          condition: "Sehr gut",
-          purchase_price: 1799,
-          estimated_private_price: 1020,
-          estimated_tradein_price: 840,
-          sold_price: null,
-          selling_channel: "Privat",
-          status: "inseriert",
-          usage_frequency: "selten",
-          is_legacy_model: 1,
-          expected_days_to_sell: 18,
-          listed_at: isoNow(5),
-          sold_at: null,
-          notes: "Ca. 18.400 Auslösungen, OVP vorhanden, 2 Original-Akkus.",
-          created_at: isoNow(14),
-        },
-        {
-          id: 2,
-          name: "Tamron 28-75mm f/2.8 Di III RXD (G1)",
-          brand: "Tamron",
-          category: "Objektiv",
-          condition: "Sehr gut",
-          purchase_price: 749,
-          estimated_private_price: 490,
-          estimated_tradein_price: 420,
-          sold_price: null,
-          selling_channel: "Unentschieden",
-          status: "geplant",
-          usage_frequency: "selten",
-          is_legacy_model: 1,
-          expected_days_to_sell: 14,
-          listed_at: null,
-          sold_at: null,
-          notes: "Erste Generation, leichte Gebrauchsspuren an Gegenlichtblende.",
-          created_at: isoNow(14),
-        },
-        {
-          id: 3,
-          name: "Sony FE 50mm f/1.8",
-          brand: "Sony",
-          category: "Objektiv",
-          condition: "Gut",
-          purchase_price: 199,
-          estimated_private_price: 135,
-          estimated_tradein_price: 115,
-          sold_price: null,
-          selling_channel: "Ankauf",
-          status: "geplant",
-          usage_frequency: "nie",
-          is_legacy_model: 0,
-          expected_days_to_sell: 5,
-          listed_at: null,
-          sold_at: null,
-          notes: "Liegt seit Monaten im Schrank. Differenz Ankauf vs Privat gering.",
-          created_at: isoNow(10),
-        },
-        {
-          id: 4,
-          name: "DJI Ronin-SC Gimbal",
-          brand: "DJI",
-          category: "Drohne/Gimbal",
-          condition: "Gut",
-          purchase_price: 359,
-          estimated_private_price: 145,
-          estimated_tradein_price: 95,
-          sold_price: 150,
-          selling_channel: "Privat",
-          status: "verkauft",
-          usage_frequency: "nie",
-          is_legacy_model: 1,
-          expected_days_to_sell: 10,
-          listed_at: isoNow(20),
-          sold_at: isoNow(8),
-          notes: "Bereits über Kleinanzeigen verkauft.",
-          created_at: isoNow(25),
-        },
-      ],
-      wishlist: [
-        {
-          id: 1,
-          name: "Sony Alpha 7 IV (Body)",
-          brand: "Sony",
-          category: "Kamera",
-          priority: 1,
-          target_price: 1580,
-          market_avg_price: 1720,
-          new_price: 2299,
-          preferred_condition: "Sehr gut",
-          max_shutter_count: 25000,
-          linked_inventory_ids: [1],
-          status: "aktiv",
-          purchased_price: null,
-          purchased_at: null,
-          notes: "Haupt-Upgrade für 10-bit Video & besseren AF. Soll durch A7 III Verkauf finanziert werden.",
-          created_at: isoNow(14),
-        },
-        {
-          id: 2,
-          name: "Sigma 24-70mm f/2.8 DG DN II Art (Sony E)",
-          brand: "Sigma",
-          category: "Objektiv",
-          priority: 2,
-          target_price: 980,
-          market_avg_price: 1090,
-          new_price: 1349,
-          preferred_condition: "Wie neu",
-          max_shutter_count: null,
-          linked_inventory_ids: [2, 3],
-          status: "aktiv",
-          purchased_price: null,
-          purchased_at: null,
-          notes: "Ersetzt das Tamron G1 und 50mm f/1.8 durch schärferes Allround-Zoom.",
-          created_at: isoNow(12),
-        },
-        {
-          id: 3,
-          name: "Sony FE 35mm f/1.4 GM",
-          brand: "Sony",
-          category: "Objektiv",
-          priority: 3,
-          target_price: 960,
-          market_avg_price: 1060,
-          new_price: 1549,
-          preferred_condition: "Sehr gut",
-          max_shutter_count: null,
-          linked_inventory_ids: [],
-          status: "aktiv",
-          purchased_price: null,
-          purchased_at: null,
-          notes: "Reportage & Low-Light Traumlinse.",
-          created_at: isoNow(9),
-        },
-      ],
-      watches: [
-        {
-          id: 1,
-          wishlist_item_id: 1,
-          query: "Sony A7 IV",
-          platform: "Alle",
-          feed_url: "",
-          max_price: 1680,
-          min_price: 1100,
-          exclude_keywords: "defekt, bastler, ovp, karton, objektiv, kit",
-          active: 1,
-          last_checked_at: isoNow(0, 1),
-          last_status: "ok",
-          last_message: "Suchprofil aktiv",
-          created_at: isoNow(),
-        },
-        {
-          id: 2,
-          wishlist_item_id: 2,
-          query: "Sigma 24-70 2.8 DG DN II Sony",
-          platform: "Alle",
-          feed_url: "",
-          max_price: 1050,
-          min_price: 700,
-          exclude_keywords: "defekt, bastler, canon, nikon, l-mount",
-          active: 1,
-          last_checked_at: isoNow(0, 1),
-          last_status: "ok",
-          last_message: "Suchprofil aktiv",
-          created_at: isoNow(),
-        },
-        {
-          id: 3,
-          wishlist_item_id: 3,
-          query: "Sony FE 35mm 1.4 GM",
-          platform: "Alle",
-          feed_url: "",
-          max_price: 1020,
-          min_price: 650,
-          exclude_keywords: "defekt, bastler, sigma, samyang",
-          active: 1,
-          last_checked_at: isoNow(0, 1),
-          last_status: "ok",
-          last_message: "Suchprofil aktiv",
-          created_at: isoNow(),
-        },
-      ],
-      listings: [
-        {
-          id: 1,
-          watch_id: 1,
-          wishlist_item_id: 1,
-          title: "Sony Alpha 7 IV Body - Nur 6.200 Auslösungen, OVP & Rechnung",
-          platform: "Kleinanzeigen",
-          seller_type: "Privat",
-          price: 1540,
-          shipping: 7,
-          condition: "Wie neu",
-          shutter_count: 6200,
-          location: "München",
-          url: "https://www.kleinanzeigen.de/s-sony-a7-iv/k0",
-          external_id: "demo-ka-101",
-          status: "neu",
-          is_alert: 1,
-          notes: "Sehr fairer Preis inkl. Rechnung vom deutschen Fachhändler.",
-          first_seen_at: isoNow(0, 3),
-          last_seen_at: isoNow(0, 1),
-        },
-        {
-          id: 2,
-          watch_id: 1,
-          wishlist_item_id: 1,
-          title: "Sony ILCE-7M4 (Alpha 7 IV) - Zustand: Ausgezeichnet (12 Mon. Garantie)",
-          platform: "MPB",
-          seller_type: "Händler",
-          price: 1739,
-          shipping: 0,
-          condition: "Wie neu",
-          shutter_count: 8500,
-          location: "Berlin (Versand)",
-          url: "https://www.mpb.com/de-de/produkt/sony-alpha-7-iv",
-          external_id: "demo-mpb-102",
-          status: "beobachtet",
-          is_alert: 0,
-          notes: "Inklusive 12 Monate Gewährleistung, sofort verfügbar.",
-          first_seen_at: isoNow(3),
-          last_seen_at: isoNow(0, 1),
-        },
-        {
-          id: 3,
-          watch_id: 2,
-          wishlist_item_id: 2,
-          title: "Sigma 24-70mm F2.8 DG DN II Art für Sony E-Mount",
-          platform: "DSLR-Forum",
-          seller_type: "Privat",
-          price: 960,
-          shipping: 8,
-          condition: "Wie neu",
-          shutter_count: null,
-          location: "Köln",
-          url: "https://www.dslr-forum.de/",
-          external_id: "demo-df-201",
-          status: "neu",
-          is_alert: 1,
-          notes: "Unter Zielpreis! Verkäufer akzeptiert Abholung.",
-          first_seen_at: isoNow(0, 6),
-          last_seen_at: isoNow(0, 1),
-        },
-      ],
-      price_history: [
-        { id: 1, listing_id: 1, wishlist_item_id: 1, watch_id: 1, price: 1810, source: "Markt-Snapshot", recorded_at: isoNow(30) },
-        { id: 2, listing_id: 1, wishlist_item_id: 1, watch_id: 1, price: 1740, source: "Kleinanzeigen", recorded_at: isoNow(20) },
-        { id: 3, listing_id: 1, wishlist_item_id: 1, watch_id: 1, price: 1690, source: "Kleinanzeigen", recorded_at: isoNow(10) },
-        { id: 4, listing_id: 1, wishlist_item_id: 1, watch_id: 1, price: 1540, source: "Kleinanzeigen", recorded_at: isoNow(0) },
-        { id: 5, listing_id: 3, wishlist_item_id: 2, watch_id: 2, price: 1140, source: "Calumet", recorded_at: isoNow(21) },
-        { id: 6, listing_id: 3, wishlist_item_id: 2, watch_id: 2, price: 1050, source: "Kleinanzeigen", recorded_at: isoNow(7) },
-        { id: 7, listing_id: 3, wishlist_item_id: 2, watch_id: 2, price: 960, source: "DSLR-Forum", recorded_at: isoNow(0) },
-      ],
-      sold_comps: [
-        { id: 1, target_type: "inventory", target_id: 1, query: "Sony Alpha 7 III", title: "Sony Alpha 7 III Body - ca. 15k Auslösungen", sold_price: 1040, shipping: 6.99, sold_date: "10.12.2026", url: "", source: "eBay Verkauft", included: 1, created_at: isoNow() },
-        { id: 2, target_type: "inventory", target_id: 1, query: "Sony Alpha 7 III", title: "Sony A7 III Gehäuse OVP sehr guter Zustand", sold_price: 995, shipping: 0, sold_date: "07.12.2026", url: "", source: "eBay Verkauft", included: 1, created_at: isoNow() },
-        { id: 3, target_type: "wishlist", target_id: 1, query: "Sony Alpha 7 IV", title: "Sony Alpha 7 IV Body OVP 9.000 Auslösungen", sold_price: 1690, shipping: 6.99, sold_date: "11.12.2026", url: "", source: "eBay Verkauft", included: 1, created_at: isoNow() },
-        { id: 4, target_type: "wishlist", target_id: 1, query: "Sony Alpha 7 IV", title: "Sony A7 IV ILCE-7M4 Gehäuse Wie neu", sold_price: 1745, shipping: 0, sold_date: "08.12.2026", url: "", source: "eBay Verkauft", included: 1, created_at: isoNow() },
-      ],
-      alerts: [
-        {
-          id: 1,
-          type: "new_deal",
-          title: "Top-Angebot: Sony Alpha 7 IV für 1.540 €",
-          message: "40 € unter deinem Zielpreis (1.580 €) auf Kleinanzeigen (nur 6.200 Auslösungen). Mit Verkauf der A7 III sofort finanzierbar.",
-          related_id: 1,
-          is_read: 0,
-          created_at: isoNow(0, 3),
-        },
-        {
-          id: 2,
-          type: "sell_tip",
-          title: "Verkaufs-Tipp: Sony FE 50mm f/1.8 direkt an Ankauf geben",
-          message: "Privatpreis (135 €) liegt nur 20 € über Händler-Ankauf (115 €). Sofort-Ankauf spart Zeit & Verhandlung.",
-          related_id: 3,
-          is_read: 0,
-          created_at: isoNow(1),
-        },
-      ],
+      nextId: Math.max(1000, maxId + 1),
+      settings: { ...DEFAULT_SETTINGS, ...(src.settings || {}), is_demo: false },
+      inventory: JSON.parse(JSON.stringify(Array.isArray(src.inventory) ? src.inventory : [])),
+      wishlist: (Array.isArray(src.wishlist) ? src.wishlist : []).map((w) => ({
+        ...w,
+        linked_inventory_ids:
+          typeof w.linked_inventory_ids === "string"
+            ? JSON.parse(w.linked_inventory_ids || "[]")
+            : Array.isArray(w.linked_inventory_ids)
+              ? [...w.linked_inventory_ids]
+              : [],
+      })),
+      watches: JSON.parse(JSON.stringify(Array.isArray(src.watches) ? src.watches : [])),
+      listings: JSON.parse(JSON.stringify(Array.isArray(src.listings) ? src.listings : [])),
+      sold_comps: JSON.parse(JSON.stringify(Array.isArray(src.sold_comps) ? src.sold_comps : [])),
+      price_history: JSON.parse(JSON.stringify(Array.isArray(src.price_history) ? src.price_history : [])),
+      alerts: JSON.parse(JSON.stringify(Array.isArray(src.alerts) ? src.alerts : [])),
     };
+  }
+
+  function createDemoStore() {
+    return buildStoreFromPayload(INTEGRATED_SAVE_STATE);
   }
 
   function loadStore() {
@@ -416,12 +311,20 @@
       const raw = global.localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") return parsed;
+        if (parsed && typeof parsed === "object") {
+          // Upgrade untouched legacy demo state automatically to the integrated savegame.
+          if (parsed.settings && parsed.settings.is_demo === true) {
+            const migrated = createDemoStore();
+            saveStore(migrated);
+            return migrated;
+          }
+          return parsed;
+        }
       }
     } catch (_) {}
-    const demo = createDemoStore();
-    saveStore(demo);
-    return demo;
+    const saveState = createDemoStore();
+    saveStore(saveState);
+    return saveState;
   }
 
   function saveStore(store) {
@@ -1348,23 +1251,7 @@
     }
 
     if (method === "POST" && path === "/api/import") {
-      const imported = {
-        nextId: 1000,
-        settings: { ...DEFAULT_SETTINGS, ...(body.settings || {}), is_demo: false },
-        inventory: Array.isArray(body.inventory) ? body.inventory : [],
-        wishlist: (Array.isArray(body.wishlist) ? body.wishlist : []).map((w) => ({
-          ...w,
-          linked_inventory_ids:
-            typeof w.linked_inventory_ids === "string"
-              ? JSON.parse(w.linked_inventory_ids || "[]")
-              : w.linked_inventory_ids || [],
-        })),
-        watches: Array.isArray(body.watches) ? body.watches : [],
-        listings: Array.isArray(body.listings) ? body.listings : [],
-        sold_comps: Array.isArray(body.sold_comps) ? body.sold_comps : [],
-        price_history: Array.isArray(body.price_history) ? body.price_history : [],
-        alerts: Array.isArray(body.alerts) ? body.alerts : [],
-      };
+      const imported = buildStoreFromPayload(body);
       saveStore(imported);
       return { ok: true };
     }
