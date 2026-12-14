@@ -75,6 +75,8 @@ def init_db(db_path: Path | str | None = None, seed_demo: bool = True) -> Path:
                 new_price REAL DEFAULT 0,
                 preferred_condition TEXT NOT NULL DEFAULT 'Sehr gut',
                 max_shutter_count INTEGER,
+                financing_months INTEGER NOT NULL DEFAULT 0,
+                dealer_price REAL NOT NULL DEFAULT 0,
                 linked_inventory_ids TEXT NOT NULL DEFAULT '[]',
                 status TEXT NOT NULL DEFAULT 'aktiv',
                 purchased_price REAL,
@@ -157,6 +159,12 @@ def init_db(db_path: Path | str | None = None, seed_demo: bool = True) -> Path:
             """
         )
 
+        wish_cols = {r["name"] for r in conn.execute("PRAGMA table_info(wishlist_items)").fetchall()}
+        if "financing_months" not in wish_cols:
+            conn.execute("ALTER TABLE wishlist_items ADD COLUMN financing_months INTEGER NOT NULL DEFAULT 0")
+        if "dealer_price" not in wish_cols:
+            conn.execute("ALTER TABLE wishlist_items ADD COLUMN dealer_price REAL NOT NULL DEFAULT 0")
+
         conn.execute(
             "DELETE FROM settings WHERE key IN ('ebay_fetch_mode', 'serpapi_api_key')"
         )
@@ -222,9 +230,10 @@ def import_state(conn: sqlite3.Connection, body: dict[str, Any]) -> None:
             """
             INSERT INTO wishlist_items (
                 id, name, brand, category, priority, target_price, market_avg_price,
-                new_price, preferred_condition, max_shutter_count, linked_inventory_ids,
-                status, purchased_price, purchased_at, notes, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                new_price, preferred_condition, max_shutter_count, financing_months,
+                dealer_price, linked_inventory_ids, status, purchased_price, purchased_at,
+                notes, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 row.get("id"),
@@ -237,6 +246,8 @@ def import_state(conn: sqlite3.Connection, body: dict[str, Any]) -> None:
                 float(row.get("new_price") or 0),
                 row.get("preferred_condition", "Sehr gut"),
                 row.get("max_shutter_count"),
+                int(row.get("financing_months") or 0),
+                float(row.get("dealer_price") or 0),
                 linked_str,
                 row.get("status", "aktiv"),
                 row.get("purchased_price"),

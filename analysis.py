@@ -638,15 +638,25 @@ def analyze_wishlist(
 
     analyzed_wish: list[dict[str, Any]] = []
     cumulative_target = 0.0
+    warranty_risk_pct = _safe_float(settings.get("warranty_risk_premium_pct"), 10.0)
+    active_monthly_commitment = 0.0
 
     for w in active_wish:
         target = _safe_float(w.get("target_price"))
         manual_market_avg = _safe_float(w.get("market_avg_price"), 0.0)
         new_price = _safe_float(w.get("new_price"), 0.0)
+        financing_months = int(_safe_int(w.get("financing_months"), 0))
+        manual_dealer_price = _safe_float(w.get("dealer_price"), 0.0)
         pref_cond = str(w.get("preferred_condition") or "Sehr gut")
         scraped_buy = lookup_scraped_buy_prices(str(w.get("name") or ""), pref_cond, active_buy_cache)
         if new_price <= 0 and scraped_buy and scraped_buy["new_price"] > 0:
             new_price = scraped_buy["new_price"]
+        resolved_dealer_price = (
+            manual_dealer_price
+            if manual_dealer_price > 0
+            else (_safe_float(scraped_buy.get("best_used_price"), 0.0) if scraped_buy else 0.0)
+        )
+        effective_savings = max(0.0, monthly_savings - active_monthly_commitment)
         sold_stats = (
             sold_stats_map.get(("wishlist", int(w["id"])))
             if w.get("id") is not None
@@ -710,9 +720,10 @@ def analyze_wishlist(
             )
             standalone_days = 4 if sim_instant_tradein else max_linked_days
             standalone_status = "Sofort nach verknüpftem Verkauf"
-        elif monthly_savings > 0:
-            standalone_days = math.ceil((gap_with_linked / monthly_savings) * 30.4375)
-            standalone_status = f"In ca. {months_with_linked:.1f} Monaten (mit verknüpftem Verkauf)"
+        elif effective_savings > 0:
+            eff_months_linked = round(gap_with_linked / effective_savings, 1)
+            standalone_days = math.ceil((gap_with_linked / effective_savings) * 30.4375)
+            standalone_status = f"In ca. {eff_months_linked:.1f} Monaten (mit verknüpftem Verkauf)"
         else:
             standalone_days = None
             standalone_status = "Sparrate = 0 € (nur über weitere Verkäufe)"
@@ -722,9 +733,64 @@ def analyze_wishlist(
             if standalone_days is not None
             else "Offen"
         )
+        cash_wait_days = standalone_days
+
+        financing_comparison: dict[str, Any] | None = None
+        if resolved_dealer_price > 0:
+            compare_months = financing_months if financing_months > 0 else 24
+            if financing_months <= 0:
+                for cand_m in (12, 24, 36):
+                    if effective_savings > 0 and (resolved_dealer_price / cand_m) <= effective_savings + 0.01:
+                        compare_months = cand_m
+                        break
+            monthly_rate = round(resolved_dealer_price / max(1, compare_months), 2)
+            rate_fits = effective_savings > 0 and monthly_rate <= effective_savings + 0.01
+            ebay_ref = sold_stats["mean"] if sold_stats["count"] > 0 else target
+            risk_mult = 1.0 + max(0.0, warranty_risk_pct) / 100.0
+            ebay_risk_adj = round(ebay_ref * risk_mult, 2)
+            ebay_breakeven = round(resolved_dealer_price / risk_mult, 2)
+            net_diff = round(resolved_dealer_price - ebay_risk_adj, 2)
+            wait_months = round(cash_wait_days / 30.4375, 1) if cash_wait_days is not None else None
+            cost_per_month = (
+                round(max(0.0, net_diff) / wait_months, 1)
+                if (wait_months is not None and wait_months > 0)
+                else None
+            )
+            if net_diff <= 0:
+                fin_verdict = "0% lohnt"
+            elif rate_fits and (wait_months is None or wait_months >= 6) and (cost_per_month is None or cost_per_month <= 25.0):
+                fin_verdict = "Abwägen"
+            else:
+                fin_verdict = "eBay lohnt"
+
+            financing_comparison = {
+                "dealer_price": round(resolved_dealer_price, 2),
+                "dealer_portal": "Manuell" if manual_dealer_price > 0 else (scraped_buy.get("best_used_portal") if scraped_buy else "Händler"),
+                "months": compare_months,
+                "active_months": financing_months,
+                "monthly_rate": monthly_rate,
+                "rate_fits_savings": rate_fits,
+                "ebay_ref_price": round(ebay_ref, 2),
+                "ebay_breakeven_price": ebay_breakeven,
+                "net_diff_vs_ebay": net_diff,
+                "wait_months": wait_months,
+                "cost_per_month_saved": cost_per_month,
+                "verdict": fin_verdict,
+            }
+
+        if financing_months > 0 and financing_comparison:
+            standalone_days = 0
+            standalone_date = f"Sofort ({financing_months}× {round(financing_comparison['monthly_rate'])} €)"
+            standalone_status = (
+                "Rate durch Sparrate gedeckt"
+                if financing_comparison["rate_fits_savings"]
+                else "Rate übersteigt freie Sparrate"
+            )
+            active_monthly_commitment += financing_comparison["monthly_rate"]
+        else:
+            cumulative_target += target
 
         # Cumulative queue position
-        cumulative_target += target
         seq_days, seq_reason = _simulate_day_for_cumulative_cost(cumulative_target)
         seq_date = (
             (now + timedelta(days=seq_days)).strftime("%d.%m.%Y")
@@ -751,6 +817,9 @@ def analyze_wishlist(
                 "buy_new_url": scraped_buy["new_url"] if scraped_buy else "",
                 "buy_new_portal": scraped_buy["new_portal"] if scraped_buy else "",
                 "buy_is_scraped": bool(scraped_buy and scraped_buy["used_offers"]),
+                "financing_months": financing_months,
+                "dealer_price": round(manual_dealer_price, 2),
+                "financing_comparison": financing_comparison,
                 "ebay_sold_stats": sold_stats,
                 "linked_inventory_ids": linked_ids,
                 "linked_items_summary": [

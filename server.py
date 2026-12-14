@@ -322,9 +322,9 @@ def make_handler(state: GearRadarState):
                             """
                             INSERT INTO wishlist_items (
                                 name, brand, category, priority, target_price, market_avg_price,
-                                new_price, preferred_condition, max_shutter_count, linked_inventory_ids,
-                                status, notes, created_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                new_price, preferred_condition, max_shutter_count, financing_months,
+                                dealer_price, linked_inventory_ids, status, notes, created_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             (
                                 body.get("name", "Wunsch-Gear"),
@@ -338,6 +338,8 @@ def make_handler(state: GearRadarState):
                                 int(body["max_shutter_count"])
                                 if body.get("max_shutter_count") not in (None, "")
                                 else None,
+                                int(body.get("financing_months") or 0),
+                                float(body.get("dealer_price") or 0),
                                 json.dumps([int(x) for x in linked]),
                                 body.get("status", "aktiv"),
                                 body.get("notes", ""),
@@ -610,6 +612,7 @@ def make_handler(state: GearRadarState):
                             SET name = ?, brand = ?, category = ?, priority = ?,
                                 target_price = ?, market_avg_price = ?, new_price = ?,
                                 preferred_condition = ?, max_shutter_count = ?,
+                                financing_months = ?, dealer_price = ?,
                                 linked_inventory_ids = ?, status = ?,
                                 purchased_price = ?, purchased_at = ?, notes = ?
                             WHERE id = ?
@@ -630,6 +633,8 @@ def make_handler(state: GearRadarState):
                                     if "max_shutter_count" in body
                                     else existing["max_shutter_count"]
                                 ),
+                                int(body.get("financing_months", existing["financing_months"]) or 0),
+                                float(body.get("dealer_price", existing["dealer_price"]) or 0),
                                 linked_str,
                                 new_status,
                                 purchased_price,

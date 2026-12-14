@@ -944,6 +944,8 @@
       .sort((a, b) => num(a.priority, 3) - num(b.priority, 3) || a.id - b.id);
 
     let cumulativeTarget = 0;
+    const warrantyRiskPct = num(settings.warranty_risk_premium_pct, 10);
+    let activeMonthlyCommitment = 0;
     const fmtDeDate = (days) => {
       if (days === null) return "Offen";
       const d = new Date(now.getTime() + days * 86400000);
@@ -953,12 +955,17 @@
     const wishItems = activeWish.map((w) => {
       const target = num(w.target_price);
       const manualMarketAvg = num(w.market_avg_price);
+      const financingMonths = Math.max(0, Math.round(num(w.financing_months, 0)));
+      const manualDealerPrice = num(w.dealer_price, 0);
       const prefCond = w.preferred_condition || "Sehr gut";
       const scrapedBuy = lookupScrapedBuyPrices(w.name, prefCond);
       let newPrice = num(w.new_price);
       if (newPrice <= 0 && scrapedBuy && scrapedBuy.new_price > 0) {
         newPrice = scrapedBuy.new_price;
       }
+      const resolvedDealerPrice =
+        manualDealerPrice > 0 ? manualDealerPrice : scrapedBuy ? num(scrapedBuy.best_used_price, 0) : 0;
+      const effectiveSavings = Math.max(0, simSavings - activeMonthlyCommitment);
       const soldStats = soldStatsMap.get(`wishlist:${w.id}`) || { count: 0, mean: 0, median: 0, min: 0, max: 0 };
 
       let marketAvg = target;
@@ -1006,12 +1013,71 @@
         const maxD = Math.max(7, ...linkedOpen.map((i) => (i.status === "inseriert" ? 0 : 10) + num(i.effective_days_to_sell, 14)));
         standaloneDays = simTradein ? 4 : maxD;
         standaloneStatus = "Sofort nach verknüpftem Verkauf";
-      } else if (simSavings > 0) {
-        standaloneDays = Math.ceil((gapWithLinked / simSavings) * 30.4375);
-        standaloneStatus = `In ca. ${monthsWithLinked.toFixed(1)} Monaten (mit verknüpftem Verkauf)`;
+      } else if (effectiveSavings > 0) {
+        const effMonthsLinked = Math.round((gapWithLinked / effectiveSavings) * 10) / 10;
+        standaloneDays = Math.ceil((gapWithLinked / effectiveSavings) * 30.4375);
+        standaloneStatus = `In ca. ${effMonthsLinked.toFixed(1)} Monaten (mit verknüpftem Verkauf)`;
       }
 
-      cumulativeTarget += target;
+      let standaloneDate = fmtDeDate(standaloneDays);
+      const cashWaitDays = standaloneDays;
+
+      let financingComparison = null;
+      if (resolvedDealerPrice > 0) {
+        let compareMonths = financingMonths > 0 ? financingMonths : 24;
+        if (financingMonths <= 0) {
+          for (const candM of [12, 24, 36]) {
+            if (effectiveSavings > 0 && resolvedDealerPrice / candM <= effectiveSavings + 0.01) {
+              compareMonths = candM;
+              break;
+            }
+          }
+        }
+        const monthlyRate = Math.round((resolvedDealerPrice / Math.max(1, compareMonths)) * 100) / 100;
+        const rateFits = effectiveSavings > 0 && monthlyRate <= effectiveSavings + 0.01;
+        const ebayRef = soldStats.count > 0 ? soldStats.mean : target;
+        const riskMult = 1 + Math.max(0, warrantyRiskPct) / 100;
+        const ebayRiskAdj = Math.round(ebayRef * riskMult * 100) / 100;
+        const ebayBreakeven = Math.round((resolvedDealerPrice / riskMult) * 100) / 100;
+        const netDiff = Math.round((resolvedDealerPrice - ebayRiskAdj) * 100) / 100;
+        const waitMonths = cashWaitDays !== null ? Math.round((cashWaitDays / 30.4375) * 10) / 10 : null;
+        const costPerMonth =
+          waitMonths !== null && waitMonths > 0 ? Math.round((Math.max(0, netDiff) / waitMonths) * 10) / 10 : null;
+
+        let finVerdict = "eBay lohnt";
+        if (netDiff <= 0) {
+          finVerdict = "0% lohnt";
+        } else if (rateFits && (waitMonths === null || waitMonths >= 6) && (costPerMonth === null || costPerMonth <= 25)) {
+          finVerdict = "Abwägen";
+        }
+
+        financingComparison = {
+          dealer_price: Math.round(resolvedDealerPrice * 100) / 100,
+          dealer_portal: manualDealerPrice > 0 ? "Manuell" : scrapedBuy?.best_used_portal || "Händler",
+          months: compareMonths,
+          active_months: financingMonths,
+          monthly_rate: monthlyRate,
+          rate_fits_savings: rateFits,
+          ebay_ref_price: Math.round(ebayRef * 100) / 100,
+          ebay_breakeven_price: ebayBreakeven,
+          net_diff_vs_ebay: netDiff,
+          wait_months: waitMonths,
+          cost_per_month_saved: costPerMonth,
+          verdict: finVerdict,
+        };
+      }
+
+      if (financingMonths > 0 && financingComparison) {
+        standaloneDays = 0;
+        standaloneDate = `Sofort (${financingMonths}× ${Math.round(financingComparison.monthly_rate)} €)`;
+        standaloneStatus = financingComparison.rate_fits_savings
+          ? "Rate durch Sparrate gedeckt"
+          : "Rate übersteigt freie Sparrate";
+        activeMonthlyCommitment += financingComparison.monthly_rate;
+      } else {
+        cumulativeTarget += target;
+      }
+
       const [seqDays, seqReason] = simulateDay(cumulativeTarget);
       const unlockSubset = findUnlockSubset(sellableItems, gapCashOnly);
 
@@ -1026,6 +1092,9 @@
         buy_new_url: scrapedBuy ? scrapedBuy.new_url : "",
         buy_new_portal: scrapedBuy ? scrapedBuy.new_portal : "",
         buy_is_scraped: Boolean(scrapedBuy && scrapedBuy.used_offers.length),
+        financing_months: financingMonths,
+        dealer_price: Math.round(manualDealerPrice * 100) / 100,
+        financing_comparison: financingComparison,
         ebay_sold_stats: soldStats,
         ebay_sold_url: buildEbaySoldUrl(w.name),
         linked_inventory_ids: linkedIds,
@@ -1039,7 +1108,7 @@
         months_cash_only: monthsCashOnly,
         months_with_linked: monthsWithLinked,
         standalone_days: standaloneDays,
-        standalone_date: fmtDeDate(standaloneDays),
+        standalone_date: standaloneDate,
         standalone_status: standaloneStatus,
         sequential_cumulative_cost: Math.round(cumulativeTarget * 100) / 100,
         sequential_days: seqDays,
@@ -1440,6 +1509,8 @@
         new_price: num(body.new_price),
         preferred_condition: body.preferred_condition || "Sehr gut",
         max_shutter_count: body.max_shutter_count !== "" && body.max_shutter_count != null ? num(body.max_shutter_count) : null,
+        financing_months: Math.max(0, Math.round(num(body.financing_months, 0))),
+        dealer_price: num(body.dealer_price, 0),
         linked_inventory_ids: Array.isArray(body.linked_inventory_ids) ? body.linked_inventory_ids.map(Number) : [],
         status: body.status || "aktiv",
         notes: body.notes || "",
@@ -1625,6 +1696,8 @@
             target_price: num(body.target_price ?? existing.target_price),
             market_avg_price: num("market_avg_price" in body ? body.market_avg_price : existing.market_avg_price),
             new_price: num(body.new_price ?? existing.new_price),
+            financing_months: Math.max(0, Math.round(num("financing_months" in body ? body.financing_months : existing.financing_months, 0))),
+            dealer_price: num("dealer_price" in body ? body.dealer_price : existing.dealer_price, 0),
             max_shutter_count:
               "max_shutter_count" in body
                 ? body.max_shutter_count !== "" && body.max_shutter_count != null

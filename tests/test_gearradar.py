@@ -599,6 +599,49 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertEqual(w5["new_price"], 4199.0)
         self.assertGreater(w5["savings_vs_new_pct"], 50.0)
 
+    def test_zero_pct_financing_comparison_and_savings_commitment(self) -> None:
+        buy_cache = {
+            "items": {
+                "sony alpha 7 s3": {
+                    "name": "Sony Alpha 7 S3",
+                    "used_offers": [{"portal": "Calumet Gebraucht", "price": 2409.0, "url": "https://www.calumet.de/product/sony-alpha-7s-iii/gebraucht"}],
+                    "new_price": 4199.0,
+                }
+            }
+        }
+        inv_res = analyze_inventory([], {"current_budget": 0, "monthly_savings": 100, "safety_buffer": 0}, tradein_cache={"items": {}})
+        # Barkauf mode still computes comparison using 24m/36m auto fit + break-even
+        wish_res = analyze_wishlist(
+            [
+                {"id": 5, "name": "Sony Alpha 7 S3", "priority": 1, "target_price": 2000.0, "financing_months": 0, "status": "aktiv"},
+                {"id": 6, "name": "Sigma 24-70mm", "priority": 2, "target_price": 700.0, "financing_months": 0, "status": "aktiv"},
+            ],
+            inv_res,
+            {"current_budget": 0, "monthly_savings": 100, "safety_buffer": 0, "warranty_risk_premium_pct": 10},
+            buy_cache=buy_cache,
+        )
+        fc = wish_res["items"][0]["financing_comparison"]
+        self.assertIsNotNone(fc)
+        self.assertEqual(fc["months"], 36)  # 2409/24=100.38 > 100 -> 36m=66.92 <= 100
+        self.assertTrue(fc["rate_fits_savings"])
+        self.assertEqual(fc["ebay_breakeven_price"], 2190.0)
+        self.assertEqual(fc["verdict"], "Abwägen")
+
+        # Active 24m financing reduces remaining savings for item 2
+        wish_res_active = analyze_wishlist(
+            [
+                {"id": 5, "name": "Sony Alpha 7 S3", "priority": 1, "target_price": 2000.0, "financing_months": 24, "status": "aktiv"},
+                {"id": 6, "name": "Sigma 24-70mm", "priority": 2, "target_price": 700.0, "financing_months": 0, "status": "aktiv"},
+            ],
+            inv_res,
+            {"current_budget": 0, "monthly_savings": 150, "safety_buffer": 0, "warranty_risk_premium_pct": 10},
+            buy_cache=buy_cache,
+        )
+        self.assertEqual(wish_res_active["items"][0]["standalone_days"], 0)
+        self.assertIn("Sofort", wish_res_active["items"][0]["standalone_date"])
+        # Remaining savings for Sigma: 150 - 100.38 = 49.62 -> 700/49.62 ~ 14.1 months
+        self.assertGreater(wish_res_active["items"][1]["standalone_days"], 400)
+
 
 if __name__ == "__main__":
     unittest.main()

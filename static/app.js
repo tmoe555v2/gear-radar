@@ -441,6 +441,27 @@ function renderWishlist(wishlist) {
         </div>
         ${
           (() => {
+            const fc = w.financing_comparison;
+            if (!fc) return "";
+            const badgeCls = fc.verdict === "0% lohnt" ? "badge-green" : fc.verdict === "Abwägen" ? "badge-amber" : "badge-cyan";
+            const fitTxt = fc.rate_fits_savings ? "Rate gedeckt" : "über Sparrate";
+            const fitClr = fc.rate_fits_savings ? "var(--green)" : "var(--rose)";
+            const waitTxt =
+              fc.wait_months !== null && fc.wait_months > 0
+                ? `Sofort vs. ${fc.wait_months} Mon. warten${fc.cost_per_month_saved !== null ? ` (~${Math.round(fc.cost_per_month_saved)} €/Mon.)` : ""}`
+                : "Sofort kaufbar";
+            return `
+            <div class="action-item" style="margin-bottom:12px;">
+              <div class="action-item-top" style="flex-wrap:wrap;">
+                <span class="badge ${badgeCls}">${esc(fc.verdict)}</span>
+                <span><strong>${fc.months}× ${eur(fc.monthly_rate)}/Mon.</strong> (${esc(fc.dealer_portal)}: ${eur(fc.dealer_price)}) · <span style="color:${fitClr}">${fitTxt}</span></span>
+                <span class="muted">eBay lohnt &lt; <strong>${eur(fc.ebay_breakeven_price)}</strong> · ${waitTxt}</span>
+              </div>
+            </div>`;
+          })()
+        }
+        ${
+          (() => {
             const buyChips = [
               ...(w.buy_offers || []).map(
                 (bo) =>
@@ -1008,6 +1029,23 @@ function openWishlistModal(id = null) {
       <label>
         <span>Max. Auslösungen (optional bei Kameras)</span>
         <input type="number" step="1000" name="max_shutter_count" value="${existing?.max_shutter_count ?? ""}" />
+      </label>
+      <label>
+        <span>Zahlungsart</span>
+        <select name="financing_months">
+          ${[
+            [0, "Barkauf"],
+            [12, "0%-Finanzierung (12 Mon.)"],
+            [24, "0%-Finanzierung (24 Mon.)"],
+            [36, "0%-Finanzierung (36 Mon.)"],
+          ]
+            .map(([m, lbl]) => `<option value="${m}" ${(existing?.financing_months ?? 0) === m ? "selected" : ""}>${lbl}</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>
+        <span>Händler-0%-Preis (€, leer = Auto)</span>
+        <input type="number" step="10" name="dealer_price" placeholder="Automatisch (Calumet)" value="${existing?.dealer_price > 0 ? existing.dealer_price : ""}" />
       </label>
       <div class="full-width">
         <span style="display:block;font-size:13.5px;color:var(--text-muted);margin-bottom:8px;">
