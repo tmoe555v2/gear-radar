@@ -113,7 +113,6 @@ function renderAll() {
 
   renderKpis(d);
   renderDashboardScenario(d);
-  renderSeasonal(d.seasonal);
   renderTopDealsPreview(d.listings);
   renderWishlist(d.wishlist);
   renderInventory(d.inventory, d.budget);
@@ -585,42 +584,6 @@ function renderScenarioCalculator(d) {
     draft.saveMonths = Number(e.target.value);
     renderScenarioVisualization(vizEl, d, draft);
   };
-}
-
-function renderSeasonal(s) {
-  const ratingBadge = (r) => {
-    if (r === "Sehr gut") return "badge-green";
-    if (r === "Gut") return "badge-cyan";
-    if (r === "Mittel") return "badge-amber";
-    return "badge-danger";
-  };
-  document.getElementById("seasonal-card").innerHTML = `
-    <div class="card-header">
-      <h2>Saison-Timing (${esc(s.current_month)})</h2>
-    </div>
-    <div class="meta-grid">
-      <div class="meta-cell" title="${esc(s.buy_note || "")}">
-        <label>Kaufen</label>
-        <span class="badge ${ratingBadge(s.buy_rating)}">${esc(s.buy_rating)}</span>
-      </div>
-      <div class="meta-cell" title="${esc(s.sell_note || "")}">
-        <label>Verkaufen</label>
-        <span class="badge ${ratingBadge(s.sell_rating)}">${esc(s.sell_rating)}</span>
-      </div>
-    </div>
-    <div class="seasonal-upcoming">
-      ${s.upcoming
-        .map(
-          (u) => `
-        <div class="seasonal-box">
-          <strong>${esc(u.month_name)}</strong><br/>
-          <span class="muted">Kauf:</span> ${esc(u.buy_rating)}<br/>
-          <span class="muted">Verkauf:</span> ${esc(u.sell_rating)}
-        </div>`
-        )
-        .join("")}
-    </div>
-  `;
 }
 
 function renderTopDealsPreview(listings) {
