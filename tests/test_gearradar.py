@@ -28,6 +28,7 @@ from db import clear_all_data, get_connection, get_settings, init_db  # noqa: E4
 from monitor import (  # noqa: E402
     build_platform_links,
     extract_calumet_items,
+    extract_calumet_product_offer,
     extract_rebuy_docs,
     match_calumet_offers,
     match_rebuy_doc,
@@ -641,6 +642,28 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertIn("Sofort", wish_res_active["items"][0]["standalone_date"])
         # Remaining savings for Sigma: 150 - 100.38 = 49.62 -> 700/49.62 ~ 14.1 months
         self.assertGreater(wish_res_active["items"][1]["standalone_days"], 400)
+
+    def test_calumet_condition_tier_parsing(self) -> None:
+        html_out = '''
+        <script type="application/ld+json">
+        {"@type":"Product","url":"https://www.calumet.de/product/sony-alpha-7s-iii/gebraucht/wie-neu/123","offers":{"price":"2829","availability":"https://schema.org/OutOfStock"}}
+        </script>
+        '''
+        html_in = '''
+        <script type="application/ld+json">
+        {"@type":"Product","url":"https://www.calumet.de/product/sony-alpha-7s-iii/gebraucht/sehr-gut/456","offers":{"price":"2719","availability":"https://schema.org/InStock"}}
+        </script>
+        '''
+        p_out = extract_calumet_product_offer(html_out)
+        self.assertIsNotNone(p_out)
+        self.assertFalse(p_out["in_stock"])
+        self.assertEqual(p_out["condition"], "Wie neu")
+
+        p_in = extract_calumet_product_offer(html_in)
+        self.assertIsNotNone(p_in)
+        self.assertTrue(p_in["in_stock"])
+        self.assertEqual(p_in["condition"], "Sehr gut")
+        self.assertEqual(p_in["price"], 2719.0)
 
 
 if __name__ == "__main__":

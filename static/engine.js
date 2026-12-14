@@ -963,8 +963,25 @@
       if (newPrice <= 0 && scrapedBuy && scrapedBuy.new_price > 0) {
         newPrice = scrapedBuy.new_price;
       }
+      const calumetOffer = scrapedBuy
+        ? (scrapedBuy.used_offers || []).find((o) => String(o.portal || "").toLowerCase().includes("calumet"))
+        : null;
       const resolvedDealerPrice =
-        manualDealerPrice > 0 ? manualDealerPrice : scrapedBuy ? num(scrapedBuy.best_used_price, 0) : 0;
+        manualDealerPrice > 0
+          ? manualDealerPrice
+          : calumetOffer
+            ? num(calumetOffer.price, 0)
+            : scrapedBuy
+              ? num(scrapedBuy.best_used_price, 0)
+              : 0;
+      let resolvedDealerPortal = "Manuell";
+      if (manualDealerPrice <= 0) {
+        if (calumetOffer) {
+          resolvedDealerPortal = calumetOffer.condition ? `Calumet (${calumetOffer.condition})` : "Calumet Gebraucht";
+        } else {
+          resolvedDealerPortal = scrapedBuy?.best_used_portal || "Händler";
+        }
+      }
       const effectiveSavings = Math.max(0, simSavings - activeMonthlyCommitment);
       const soldStats = soldStatsMap.get(`wishlist:${w.id}`) || { count: 0, mean: 0, median: 0, min: 0, max: 0 };
 
@@ -985,7 +1002,9 @@
           marketAvgSource = obs.length === 1 ? "Auto (aus 1 Angebot)" : `Auto (Ø aus ${obs.length} Angeboten)`;
         } else if (scrapedBuy && scrapedBuy.avg_used_price > 0) {
           marketAvg = scrapedBuy.avg_used_price;
-          const lbl = scrapedBuy.used_offers.map((o) => o.portal).join(" + ");
+          const lbl = scrapedBuy.used_offers
+            .map((o) => (o.condition ? `${o.portal} (${o.condition})` : o.portal))
+            .join(" + ");
           marketAvgSource = scrapedBuy.used_offers.length > 1 ? `${lbl} Ø` : lbl;
         }
       }
@@ -1053,7 +1072,7 @@
 
         financingComparison = {
           dealer_price: Math.round(resolvedDealerPrice * 100) / 100,
-          dealer_portal: manualDealerPrice > 0 ? "Manuell" : scrapedBuy?.best_used_portal || "Händler",
+          dealer_portal: resolvedDealerPortal,
           months: compareMonths,
           active_months: financingMonths,
           monthly_rate: monthlyRate,

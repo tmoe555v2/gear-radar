@@ -975,6 +975,84 @@ def match_calumet_offers(raw_query: str, items: list[dict[str, Any]]) -> dict[st
     }
 
 
+CALUMET_CONDITION_TIERS: tuple[tuple[str, str], ...] = (
+    ("wie-neu", "Wie neu"),
+    ("sehr-gut", "Sehr gut"),
+    ("gut", "Gut"),
+    ("stark-gebraucht", "Stark gebraucht"),
+    ("akzeptabel", "Akzeptabel"),
+)
+
+
+def extract_calumet_product_offer(html: str) -> dict[str, Any] | None:
+    """Parse single Calumet product JSON-LD block for price, availability, and condition slug."""
+    for block in re.findall(r'<script[^>]+type="application/ld\+json"[^>]*>(.*?)</script>', html, re.DOTALL):
+        try:
+            data = json.loads(block)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("@type") != "Product":
+            continue
+        offers = data.get("offers")
+        if isinstance(offers, list):
+            offers = offers[0] if offers else {}
+        if not isinstance(offers, dict):
+            continue
+        try:
+            price = round(float(offers.get("price") or 0), 2)
+        except (TypeError, ValueError):
+            price = 0.0
+        avail = str(offers.get("availability") or "")
+        prod_url = str(data.get("url") or "")
+        condition_label = ""
+        for slug, label in CALUMET_CONDITION_TIERS:
+            if f"/{slug}/" in prod_url or prod_url.endswith(f"/{slug}"):
+                condition_label = label
+                break
+        if price > 0:
+            return {
+                "price": price,
+                "in_stock": "InStock" in avail,
+                "url": prod_url,
+                "condition": condition_label,
+            }
+    return None
+
+
+def fetch_calumet_best_used_variant(base_used_url: str, timeout: int = 10) -> dict[str, Any] | None:
+    """Check Calumet used condition pages top-down and return the highest quality currently InStock."""
+    base = str(base_used_url or "").split("?")[0].rstrip("/")
+    if not base:
+        return None
+    for slug, label in CALUMET_CONDITION_TIERS:
+        tier_url = f"{base}/{slug}"
+        try:
+            html = _fetch_html(tier_url, timeout=timeout)
+            offer = extract_calumet_product_offer(html)
+            if offer and offer.get("in_stock") and offer.get("price", 0) > 0:
+                return {
+                    "price": offer["price"],
+                    "condition": offer.get("condition") or label,
+                    "url": tier_url,
+                    "in_stock": True,
+                }
+        except Exception:
+            continue
+    try:
+        html = _fetch_html(base, timeout=timeout)
+        offer = extract_calumet_product_offer(html)
+        if offer and offer.get("price", 0) > 0:
+            return {
+                "price": offer["price"],
+                "condition": offer.get("condition") or "Gebraucht",
+                "url": base,
+                "in_stock": bool(offer.get("in_stock")),
+            }
+    except Exception:
+        pass
+    return None
+
+
 def fetch_buy_market_prices(query: str, timeout: int = 10) -> dict[str, Any] | None:
     """Scrape live used & new prices for a wishlist item from Calumet and Rebuy."""
     used_offers: list[dict[str, Any]] = []
@@ -982,7 +1060,7 @@ def fetch_buy_market_prices(query: str, timeout: int = 10) -> dict[str, Any] | N
     new_url = ""
     new_portal = ""
 
-    # 1. Calumet (used + new via JSON-LD)
+    # 1. Calumet (used best-available condition + new via JSON-LD)
     cal_q = normalize_calumet_query(query)
     if cal_q:
         try:
@@ -992,13 +1070,18 @@ def fetch_buy_market_prices(query: str, timeout: int = 10) -> dict[str, Any] | N
             matched = match_calumet_offers(query, cal_items)
             if matched.get("used_offer"):
                 uo = matched["used_offer"]
+                best_var = fetch_calumet_best_used_variant(uo["url"], timeout=timeout)
+                used_price = best_var["price"] if best_var else uo["price"]
+                used_cond = best_var["condition"] if best_var else ""
+                used_url = best_var["url"] if best_var else uo["url"]
                 used_offers.append(
                     {
                         "portal": "Calumet Gebraucht",
-                        "price": uo["price"],
+                        "price": used_price,
+                        "condition": used_cond,
                         "title": uo["name"],
-                        "url": uo["url"],
-                        "in_stock": bool(uo.get("in_stock")),
+                        "url": used_url,
+                        "in_stock": bool(best_var["in_stock"] if best_var else uo.get("in_stock")),
                     }
                 )
             if matched.get("new_offer"):

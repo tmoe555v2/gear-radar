@@ -392,7 +392,7 @@ function renderWishlist(wishlist) {
             const buyChips = [
               ...(w.buy_offers || []).map(
                 (bo) =>
-                  `<a class="platform-link" href="${esc(bo.url)}" target="_blank" rel="noopener">${esc(bo.portal)} (${eur(bo.price)}) ↗</a>`
+                  `<a class="platform-link" href="${esc(bo.url)}" target="_blank" rel="noopener">${esc(bo.portal)}${bo.condition ? ` · ${esc(bo.condition)}` : ""} (${eur(bo.price)}) ↗</a>`
               ),
               w.new_price > 0 && w.buy_new_url
                 ? `<a class="platform-link" href="${esc(w.buy_new_url)}" target="_blank" rel="noopener">${esc(w.buy_new_portal || "Neu")} Neu (${eur(w.new_price)}) ↗</a>`

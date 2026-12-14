@@ -651,11 +651,26 @@ def analyze_wishlist(
         scraped_buy = lookup_scraped_buy_prices(str(w.get("name") or ""), pref_cond, active_buy_cache)
         if new_price <= 0 and scraped_buy and scraped_buy["new_price"] > 0:
             new_price = scraped_buy["new_price"]
+        calumet_offer = next(
+            (o for o in (scraped_buy.get("used_offers") or []) if "calumet" in str(o.get("portal") or "").lower()),
+            None,
+        ) if scraped_buy else None
         resolved_dealer_price = (
             manual_dealer_price
             if manual_dealer_price > 0
-            else (_safe_float(scraped_buy.get("best_used_price"), 0.0) if scraped_buy else 0.0)
+            else (
+                _safe_float(calumet_offer.get("price"), 0.0)
+                if calumet_offer
+                else (_safe_float(scraped_buy.get("best_used_price"), 0.0) if scraped_buy else 0.0)
+            )
         )
+        resolved_dealer_portal = "Manuell"
+        if manual_dealer_price <= 0:
+            if calumet_offer:
+                cond = str(calumet_offer.get("condition") or "").strip()
+                resolved_dealer_portal = f"Calumet ({cond})" if cond else "Calumet Gebraucht"
+            elif scraped_buy:
+                resolved_dealer_portal = str(scraped_buy.get("best_used_portal") or "Händler")
         effective_savings = max(0.0, monthly_savings - active_monthly_commitment)
         sold_stats = (
             sold_stats_map.get(("wishlist", int(w["id"])))
@@ -684,7 +699,10 @@ def analyze_wishlist(
             elif scraped_buy and scraped_buy["avg_used_price"] > 0:
                 market_avg = scraped_buy["avg_used_price"]
                 market_avg_is_auto = True
-                portals_lbl = " + ".join(o["portal"] for o in scraped_buy["used_offers"])
+                portals_lbl = " + ".join(
+                    f"{o['portal']} ({o['condition']})" if o.get("condition") else o["portal"]
+                    for o in scraped_buy["used_offers"]
+                )
                 market_avg_source = f"{portals_lbl} Ø" if len(scraped_buy["used_offers"]) > 1 else portals_lbl
             else:
                 market_avg = target
@@ -765,7 +783,7 @@ def analyze_wishlist(
 
             financing_comparison = {
                 "dealer_price": round(resolved_dealer_price, 2),
-                "dealer_portal": "Manuell" if manual_dealer_price > 0 else (scraped_buy.get("best_used_portal") if scraped_buy else "Händler"),
+                "dealer_portal": resolved_dealer_portal,
                 "months": compare_months,
                 "active_months": financing_months,
                 "monthly_rate": monthly_rate,

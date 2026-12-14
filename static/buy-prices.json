@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-14T13:45:59",
+  "updated_at": "2026-12-14T14:32:35",
   "sources": [
     "Calumet",
     "Rebuy"
@@ -10,15 +10,16 @@
       "used_offers": [
         {
           "portal": "Calumet Gebraucht",
-          "price": 2409.0,
+          "price": 2719.0,
+          "condition": "Sehr gut",
           "title": "Sony Alpha 7S III gebraucht",
-          "url": "https://www.calumet.de/product/sony-alpha-7s-iii/gebraucht",
+          "url": "https://www.calumet.de/product/sony-alpha-7s-iii/gebraucht/sehr-gut",
           "in_stock": true
         }
       ],
-      "best_used_price": 2409.0,
+      "best_used_price": 2719.0,
       "best_used_portal": "Calumet Gebraucht",
-      "avg_used_price": 2409.0,
+      "avg_used_price": 2719.0,
       "new_price": 4199.0,
       "new_portal": "Calumet",
       "new_url": "https://www.calumet.de/product/sony-alpha-7s-iii"
@@ -28,9 +29,10 @@
       "used_offers": [
         {
           "portal": "Calumet Gebraucht",
-          "price": 619.0,
+          "price": 829.0,
+          "condition": "Gut",
           "title": "Sigma 24-70mm F2.8 DG DN Art für Sony E-Mount gebraucht",
-          "url": "https://www.calumet.de/product/sigma-24-70mm-f2-8-dg-dn-art-fuer-sony-e-mount/gebraucht",
+          "url": "https://www.calumet.de/product/sigma-24-70mm-f2-8-dg-dn-art-fuer-sony-e-mount/gebraucht/gut",
           "in_stock": true
         },
         {
@@ -46,9 +48,9 @@
           "url": "https://www.rebuy.de/verkaufen/suche?query=Sigma%2024-70mm%20F2.8%20DG%20DN%20Art"
         }
       ],
-      "best_used_price": 619.0,
-      "best_used_portal": "Calumet Gebraucht",
-      "avg_used_price": 660.0,
+      "best_used_price": 700.99,
+      "best_used_portal": "Rebuy",
+      "avg_used_price": 765.0,
       "new_price": 0.0,
       "new_portal": "",
       "new_url": ""
