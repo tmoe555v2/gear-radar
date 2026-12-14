@@ -1573,6 +1573,8 @@ function initEvents() {
     }
   };
   document.getElementById("btn-push-github").onclick = async () => {
+    const btn = document.getElementById("btn-push-github");
+    if (btn) btn.disabled = true;
     try {
       const exported = await api("/api/export");
       const ok = await pushBackupToGitHub(exported, "Update GearRadar save state via web app", true);
@@ -1582,6 +1584,8 @@ function initEvents() {
       }
     } catch (err) {
       toast(`GitHub-Upload fehlgeschlagen: ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
     }
   };
 }
@@ -1629,27 +1633,39 @@ async function pushBackupToGitHub(data, commitMessage = "Sync GearRadar backup",
     Accept: "application/vnd.github+json",
     "Content-Type": "application/json",
   };
-  let sha = null;
-  const getRes = await fetch(`${apiUrl}?ref=main`, { headers });
-  if (getRes.ok) {
-    const meta = await getRes.json();
-    sha = meta.sha || null;
-  } else if (getRes.status !== 404) {
-    const errBody = await getRes.json().catch(() => ({}));
-    throw new Error(errBody.message || `GitHub HTTP ${getRes.status}`);
-  }
-  const contentText = JSON.stringify(data, null, 2) + "\n";
-  const putBody = {
-    message: commitMessage,
-    content: encodeUtf8Base64(contentText),
-    branch: "main",
+  const encodedContent = encodeUtf8Base64(JSON.stringify(data, null, 2) + "\n");
+
+  const attemptPut = async () => {
+    let sha = null;
+    const getRes = await fetch(`${apiUrl}?ref=main&_t=${Date.now()}`, {
+      headers,
+      cache: "no-store",
+    });
+    if (getRes.ok) {
+      const meta = await getRes.json();
+      sha = meta.sha || null;
+    } else if (getRes.status !== 404) {
+      const errBody = await getRes.json().catch(() => ({}));
+      throw new Error(errBody.message || `GitHub HTTP ${getRes.status}`);
+    }
+    const putBody = {
+      message: commitMessage,
+      content: encodedContent,
+      branch: "main",
+    };
+    if (sha) putBody.sha = sha;
+    return fetch(apiUrl, {
+      method: "PUT",
+      headers,
+      cache: "no-store",
+      body: JSON.stringify(putBody),
+    });
   };
-  if (sha) putBody.sha = sha;
-  const putRes = await fetch(apiUrl, {
-    method: "PUT",
-    headers,
-    body: JSON.stringify(putBody),
-  });
+
+  let putRes = await attemptPut();
+  if (putRes.status === 409) {
+    putRes = await attemptPut();
+  }
   if (!putRes.ok) {
     const errBody = await putRes.json().catch(() => ({}));
     throw new Error(errBody.message || `GitHub HTTP ${putRes.status}`);
