@@ -1,5 +1,8 @@
 /* GearRadar Frontend Controller */
 
+const SCENARIOS_KEY = "gearradar_scenarios_v1";
+const ACTIVE_SCENARIO_KEY = "gearradar_active_scenario_v1";
+
 const state = {
   dashboard: null,
   activeTab: "dashboard",
@@ -9,6 +12,16 @@ const state = {
     instant_tradein: false,
   },
   selectedChartWishId: null,
+  selectedScenarioId: localStorage.getItem(ACTIVE_SCENARIO_KEY) || "cash_plus_sales",
+  draftScenario: {
+    id: "draft",
+    name: "Eigenes Szenario",
+    wishIds: "all",
+    saleMode: "private",
+    saleIds: [],
+    financingMode: "cash",
+    saveMonths: 0,
+  },
 };
 
 const eur = (val) => {
@@ -98,11 +111,12 @@ function renderAll() {
   document.getElementById("sim-tradein").checked = state.sim.instant_tradein;
 
   renderKpis(d);
-  renderActions(d.actions);
+  renderDashboardScenario(d);
   renderSeasonal(d.seasonal);
   renderTopDealsPreview(d.listings);
   renderWishlist(d.wishlist);
   renderInventory(d.inventory, d.budget);
+  renderScenarioCalculator(d);
   renderWatches(d.watches);
   renderPriceHistorySelector(d.wishlist, d.price_history);
   renderListings(d.listings);
@@ -167,33 +181,392 @@ function renderKpis(d) {
     .join("");
 }
 
-function renderActions(actions) {
-  const el = document.getElementById("action-list");
-  if (!actions || !actions.length) {
-    el.innerHTML = `<p class="muted">Füge Bestand oder Wunsch-Gear hinzu, um Empfehlungen zu erhalten.</p>`;
+function getBuiltInScenarios() {
+  return [
+    {
+      id: "cash_plus_sales",
+      name: "Barkauf + alle Verkäufe (Privat Ø)",
+      wishIds: "all",
+      saleMode: "private",
+      saleIds: [],
+      financingMode: "cash",
+      saveMonths: 0,
+    },
+    {
+      id: "cash_plus_tradein",
+      name: "Barkauf + Sofort-Ankauf",
+      wishIds: "all",
+      saleMode: "tradein",
+      saleIds: [],
+      financingMode: "cash",
+      saveMonths: 0,
+    },
+    {
+      id: "cash_only",
+      name: "Nur freies Budget (ohne Verkäufe)",
+      wishIds: "all",
+      saleMode: "none",
+      saleIds: [],
+      financingMode: "cash",
+      saveMonths: 0,
+    },
+    {
+      id: "zero_12",
+      name: "0%-Finanzierung (12 Mon.) + Verkäufe",
+      wishIds: "all",
+      saleMode: "private",
+      saleIds: [],
+      financingMode: "zero_12",
+      saveMonths: 0,
+    },
+    {
+      id: "zero_24",
+      name: "0%-Finanzierung (24 Mon.) + Verkäufe",
+      wishIds: "all",
+      saleMode: "private",
+      saleIds: [],
+      financingMode: "zero_24",
+      saveMonths: 0,
+    },
+    {
+      id: "zero_36",
+      name: "0%-Finanzierung (36 Mon.) + Verkäufe",
+      wishIds: "all",
+      saleMode: "private",
+      saleIds: [],
+      financingMode: "zero_36",
+      saveMonths: 0,
+    },
+  ];
+}
+
+function loadSavedScenarios() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SCENARIOS_KEY) || "[]");
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+}
+
+function getAllScenarios() {
+  return [...getBuiltInScenarios(), ...loadSavedScenarios()];
+}
+
+function evaluateScenario(d, scenario) {
+  const activeWish = (d.wishlist || []).filter((w) => w.status !== "gekauft");
+  const selectedWish =
+    scenario.wishIds === "all"
+      ? activeWish
+      : activeWish.filter((w) => Array.isArray(scenario.wishIds) && scenario.wishIds.includes(w.id));
+
+  const finMonths =
+    scenario.financingMode === "zero_12"
+      ? 12
+      : scenario.financingMode === "zero_24"
+        ? 24
+        : scenario.financingMode === "zero_36"
+          ? 36
+          : 0;
+
+  let cashRequired = 0;
+  let financedTotal = 0;
+  let totalTargetCost = 0;
+
+  const itemCosts = selectedWish.map((w) => {
+    const target = Number(w.target_price || 0);
+    const dealerPrice = Number(w.financing_comparison?.dealer_price || 0);
+    const canFinance = finMonths > 0 && dealerPrice > 0;
+    const itemCash = canFinance ? 0 : target;
+    const itemFinanced = canFinance ? dealerPrice : 0;
+    cashRequired += itemCash;
+    financedTotal += itemFinanced;
+    totalTargetCost += canFinance ? dealerPrice : target;
+    return {
+      id: w.id,
+      name: w.name,
+      cashNeed: itemCash,
+      financedAmount: itemFinanced,
+      monthlyRate: canFinance ? dealerPrice / finMonths : 0,
+    };
+  });
+
+  const openInv = (d.inventory || []).filter((i) => i.status === "inseriert" || i.status === "geplant");
+  let salesTotal = 0;
+  if (scenario.saleMode === "private") {
+    salesTotal = openInv.reduce((s, i) => s + Number(i.expected_net || 0), 0);
+  } else if (scenario.saleMode === "tradein") {
+    salesTotal = openInv.reduce((s, i) => s + Number(i.tradein_net || 0), 0);
+  } else if (scenario.saleMode === "custom") {
+    const allowed = new Set(Array.isArray(scenario.saleIds) ? scenario.saleIds : []);
+    salesTotal = openInv
+      .filter((i) => allowed.has(i.id))
+      .reduce((s, i) => s + Number(i.expected_net || 0), 0);
+  }
+
+  const spendableNow = Math.max(0, Number(d.budget?.spendable_now || 0));
+  const monthlySavings = Math.max(0, Number(d.budget?.monthly_savings || 0));
+  const saveMonths = Math.max(0, Number(scenario.saveMonths || 0));
+  const savingsTotal = monthlySavings * saveMonths;
+  const availableCash = spendableNow + salesTotal + savingsTotal;
+
+  const diff = availableCash - cashRequired;
+  const missingEur = diff < 0 ? Math.abs(diff) : 0;
+  const surplusEur = diff >= 0 ? diff : 0;
+  const monthlyRate = finMonths > 0 ? financedTotal / finMonths : 0;
+
+  let remainingPool = availableCash;
+  const items = itemCosts.map((it) => {
+    if (it.cashNeed <= 0) {
+      return { ...it, covered: 0, missing: 0, pct: 100 };
+    }
+    const covered = Math.min(it.cashNeed, Math.max(0, remainingPool));
+    remainingPool = Math.max(0, remainingPool - covered);
+    const missing = Math.max(0, it.cashNeed - covered);
+    const pct = Math.min(100, Math.round((covered / it.cashNeed) * 100));
+    return { ...it, covered, missing, pct };
+  });
+
+  return {
+    selectedCount: selectedWish.length,
+    cashRequired,
+    financedTotal,
+    totalTargetCost,
+    finMonths,
+    monthlyRate,
+    monthlySavings,
+    spendableNow,
+    salesTotal,
+    savingsTotal,
+    saveMonths,
+    availableCash,
+    missingEur,
+    surplusEur,
+    items,
+  };
+}
+
+function renderScenarioVisualization(el, d, scenario) {
+  if (!el) return;
+  const res = evaluateScenario(d, scenario);
+  if (!res.selectedCount) {
+    el.innerHTML = `<p class="muted">Keine offenen Wunsch-Artikel ausgewählt.</p>`;
     return;
   }
-  const badgeClass = (type) => {
-    if (type === "buy") return "badge-green";
-    if (type === "sell_fast" || type === "sell_now") return "badge-amber";
-    if (type === "sequence" || type === "unlock") return "badge-cyan";
-    return "badge-muted";
-  };
 
-  el.innerHTML = actions
-    .slice(0, 6)
-    .map(
-      (a) => `
-      <div class="action-item">
-        <div class="action-item-top">
-          <span class="badge ${badgeClass(a.type)}">${esc(a.badge)}</span>
-          ${a.impact_eur > 0 ? `<span class="muted">Effekt: ~${eur(a.impact_eur)}</span>` : ""}
-        </div>
-        <div class="action-title">${esc(a.title)}</div>
-        <div class="muted">${esc(a.detail)}</div>
-      </div>`
-    )
+  const isMissing = res.missingEur > 0.5;
+  const barTotal = Math.max(res.cashRequired, res.availableCash, 1);
+  const cashBar = Math.min(res.spendableNow, res.cashRequired || res.availableCash);
+  const salesBar = Math.min(res.salesTotal, Math.max(0, (res.cashRequired || res.availableCash) - cashBar));
+  const savBar = Math.min(res.savingsTotal, Math.max(0, (res.cashRequired || res.availableCash) - cashBar - salesBar));
+  const pct = (val) => Math.max(0, Math.min(100, (val / barTotal) * 100)).toFixed(1);
+
+  const statusText = isMissing
+    ? `Es fehlen noch ${eur(res.missingEur)}`
+    : `Gedeckt (+${eur(res.surplusEur)} Puffer)`;
+
+  const rateNote =
+    res.finMonths > 0 && res.financedTotal > 0
+      ? `<span class="badge ${res.monthlyRate <= res.monthlySavings ? "badge-green" : "badge-amber"}">0%-Rate: ${eur(res.monthlyRate)}/Mon. (${res.finMonths}×)</span>`
+      : "";
+
+  el.innerHTML = `
+    <div class="scenario-status-row">
+      <div>
+        <div class="scenario-delta ${isMissing ? "is-missing" : "is-covered"}">${statusText}</div>
+        <div class="muted">Sofort-Bedarf: ${eur(res.cashRequired)} · Deckung: ${eur(res.availableCash)}${res.financedTotal > 0 ? ` · Finanziert (0%): ${eur(res.financedTotal)}` : ""}</div>
+      </div>
+      ${rateNote}
+    </div>
+
+    <div class="scenario-bar-track" aria-label="Deckungsbalken">
+      ${cashBar > 0 ? `<div class="scenario-bar-seg seg-cash" style="width:${pct(cashBar)}%" title="Freies Budget: ${eur(res.spendableNow)}"></div>` : ""}
+      ${salesBar > 0 ? `<div class="scenario-bar-seg seg-sales" style="width:${pct(salesBar)}%" title="Verkäufe: ${eur(res.salesTotal)}"></div>` : ""}
+      ${savBar > 0 ? `<div class="scenario-bar-seg seg-savings" style="width:${pct(savBar)}%" title="Ansparen: ${eur(res.savingsTotal)}"></div>` : ""}
+      ${isMissing ? `<div class="scenario-bar-seg seg-missing" style="width:${pct(res.missingEur)}%" title="Fehlt noch: ${eur(res.missingEur)}"></div>` : ""}
+    </div>
+
+    <div class="scenario-legend">
+      <span><i class="scenario-legend-dot" style="background:var(--green)"></i>Freies Budget (${eur(res.spendableNow)})</span>
+      ${res.salesTotal > 0 ? `<span><i class="scenario-legend-dot" style="background:var(--cyan)"></i>Verkäufe (${eur(res.salesTotal)})</span>` : ""}
+      ${res.savingsTotal > 0 ? `<span><i class="scenario-legend-dot" style="background:var(--indigo)"></i>Ansparen ${res.saveMonths} Mon. (${eur(res.savingsTotal)})</span>` : ""}
+      ${isMissing ? `<span><i class="scenario-legend-dot" style="background:var(--amber)"></i>Fehlt noch (${eur(res.missingEur)})</span>` : ""}
+    </div>
+
+    <div class="scenario-item-list">
+      ${res.items
+        .map((it) => {
+          const rightText =
+            it.financedAmount > 0
+              ? `0%: ${eur(it.monthlyRate)}/Mon.`
+              : it.missing > 0.5
+                ? `Fehlt ${eur(it.missing)}`
+                : `Gedeckt (${eur(it.cashNeed)})`;
+          const fillColor = it.missing > 0.5 ? "var(--amber)" : "var(--green)";
+          return `
+            <div class="scenario-item-row">
+              <strong>${esc(it.name)}</strong>
+              <div class="scenario-mini-track">
+                <div class="scenario-mini-fill" style="width:${it.pct}%;background:${fillColor}"></div>
+              </div>
+              <span class="muted">${rightText}</span>
+            </div>`;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function renderDashboardScenario(d) {
+  const select = document.getElementById("dashboard-scenario-select");
+  const viz = document.getElementById("dashboard-scenario-viz");
+  if (!select || !viz) return;
+
+  const scenarios = getAllScenarios();
+  if (!scenarios.some((s) => s.id === state.selectedScenarioId)) {
+    state.selectedScenarioId = scenarios[0].id;
+  }
+
+  select.innerHTML = scenarios
+    .map((s) => `<option value="${esc(s.id)}"${s.id === state.selectedScenarioId ? " selected" : ""}>${esc(s.name)}</option>`)
     .join("");
+
+  const active = scenarios.find((s) => s.id === state.selectedScenarioId) || scenarios[0];
+  renderScenarioVisualization(viz, d, active);
+}
+
+function renderScenarioCalculator(d) {
+  const vizEl = document.getElementById("scenario-calc-viz");
+  const wishPanel = document.getElementById("scenario-wish-panel");
+  const fundPanel = document.getElementById("scenario-funding-panel");
+  if (!vizEl || !wishPanel || !fundPanel) return;
+
+  const activeWish = (d.wishlist || []).filter((w) => w.status !== "gekauft");
+  const openInv = (d.inventory || []).filter((i) => i.status === "inseriert" || i.status === "geplant");
+  const draft = state.draftScenario;
+
+  if (draft.wishIds === "all") {
+    draft.wishIds = activeWish.map((w) => w.id);
+  }
+  const selectedWishSet = new Set(Array.isArray(draft.wishIds) ? draft.wishIds : []);
+  const selectedSaleSet = new Set(Array.isArray(draft.saleIds) ? draft.saleIds : []);
+
+  renderScenarioVisualization(vizEl, d, draft);
+
+  wishPanel.innerHTML = `
+    <div class="card-header">
+      <h3>Wunsch-Gear einbeziehen</h3>
+      <button class="btn btn-small btn-ghost" id="btn-scenario-toggle-all">Alle / Keine</button>
+    </div>
+    <div class="scenario-check-list">
+      ${
+        activeWish.length
+          ? activeWish
+              .map(
+                (w) => `
+          <div class="scenario-check-item">
+            <label>
+              <input type="checkbox" class="sc-wish-cb" value="${w.id}" ${selectedWishSet.has(w.id) ? "checked" : ""} />
+              <span>${esc(w.name)}</span>
+            </label>
+            <strong>${eur(w.target_price)}</strong>
+          </div>`
+              )
+              .join("")
+          : `<p class="muted">Keine offenen Wunsch-Artikel.</p>`
+      }
+    </div>
+  `;
+
+  fundPanel.innerHTML = `
+    <div class="card-header">
+      <h3>Finanzierung &amp; Gegenverkäufe</h3>
+    </div>
+    <div class="scenario-field-group">
+      <label for="sc-financing-mode">Finanzierungsart</label>
+      <select id="sc-financing-mode" class="scenario-select">
+        <option value="cash"${draft.financingMode === "cash" ? " selected" : ""}>Barkauf</option>
+        <option value="zero_12"${draft.financingMode === "zero_12" ? " selected" : ""}>0%-Finanzierung (12 Monate)</option>
+        <option value="zero_24"${draft.financingMode === "zero_24" ? " selected" : ""}>0%-Finanzierung (24 Monate)</option>
+        <option value="zero_36"${draft.financingMode === "zero_36" ? " selected" : ""}>0%-Finanzierung (36 Monate)</option>
+      </select>
+    </div>
+    <div class="scenario-field-group">
+      <label for="sc-sale-mode">Verkäufe aus Bestand</label>
+      <select id="sc-sale-mode" class="scenario-select">
+        <option value="private"${draft.saleMode === "private" ? " selected" : ""}>Alle offenen Verkäufe (Privat Ø)</option>
+        <option value="tradein"${draft.saleMode === "tradein" ? " selected" : ""}>Händler-Sofortankauf</option>
+        <option value="none"${draft.saleMode === "none" ? " selected" : ""}>Keine Verkäufe</option>
+        <option value="custom"${draft.saleMode === "custom" ? " selected" : ""}>Einzelne Artikel auswählen</option>
+      </select>
+    </div>
+    ${
+      draft.saleMode === "custom"
+        ? `<div class="scenario-check-list" style="margin-bottom:14px;">
+            ${
+              openInv.length
+                ? openInv
+                    .map(
+                      (i) => `
+                <div class="scenario-check-item">
+                  <label>
+                    <input type="checkbox" class="sc-sale-cb" value="${i.id}" ${selectedSaleSet.has(i.id) ? "checked" : ""} />
+                    <span>${esc(i.name)}</span>
+                  </label>
+                  <strong>${eur(i.expected_net)}</strong>
+                </div>`
+                    )
+                    .join("")
+                : `<p class="muted">Keine offenen Bestandsartikel.</p>`
+            }
+          </div>`
+        : ""
+    }
+    <div class="scenario-field-group">
+      <label for="sc-save-months">Ansparzeitraum (${eur(d.budget?.monthly_savings || 0)}/Mon.)</label>
+      <select id="sc-save-months" class="scenario-select">
+        <option value="0"${draft.saveMonths === 0 ? " selected" : ""}>Sofort (0 Monate)</option>
+        <option value="3"${draft.saveMonths === 3 ? " selected" : ""}>In 3 Monaten</option>
+        <option value="6"${draft.saveMonths === 6 ? " selected" : ""}>In 6 Monaten</option>
+        <option value="12"${draft.saveMonths === 12 ? " selected" : ""}>In 12 Monaten</option>
+      </select>
+    </div>
+  `;
+
+  wishPanel.querySelectorAll(".sc-wish-cb").forEach((cb) => {
+    cb.onchange = () => {
+      draft.wishIds = [...wishPanel.querySelectorAll(".sc-wish-cb:checked")].map((x) => Number(x.value));
+      renderScenarioVisualization(vizEl, d, draft);
+    };
+  });
+
+  const toggleAllBtn = document.getElementById("btn-scenario-toggle-all");
+  if (toggleAllBtn) {
+    toggleAllBtn.onclick = () => {
+      const allSelected = Array.isArray(draft.wishIds) && draft.wishIds.length === activeWish.length;
+      draft.wishIds = allSelected ? [] : activeWish.map((w) => w.id);
+      renderScenarioCalculator(d);
+    };
+  }
+
+  document.getElementById("sc-financing-mode").onchange = (e) => {
+    draft.financingMode = e.target.value;
+    renderScenarioVisualization(vizEl, d, draft);
+  };
+  document.getElementById("sc-sale-mode").onchange = (e) => {
+    draft.saleMode = e.target.value;
+    renderScenarioCalculator(d);
+  };
+  fundPanel.querySelectorAll(".sc-sale-cb").forEach((cb) => {
+    cb.onchange = () => {
+      draft.saleIds = [...fundPanel.querySelectorAll(".sc-sale-cb:checked")].map((x) => Number(x.value));
+      renderScenarioVisualization(vizEl, d, draft);
+    };
+  });
+  document.getElementById("sc-save-months").onchange = (e) => {
+    draft.saveMonths = Number(e.target.value);
+    renderScenarioVisualization(vizEl, d, draft);
+  };
 }
 
 function renderSeasonal(s) {
@@ -1463,6 +1836,38 @@ function initEvents() {
   document.getElementById("btn-add-watch").onclick = () => openWatchModal();
   document.getElementById("btn-add-listing").onclick = () => openListingModal();
   document.getElementById("btn-add-listing-2").onclick = () => openListingModal();
+
+  const dashScenarioSelect = document.getElementById("dashboard-scenario-select");
+  if (dashScenarioSelect) {
+    dashScenarioSelect.onchange = (e) => {
+      state.selectedScenarioId = e.target.value;
+      localStorage.setItem(ACTIVE_SCENARIO_KEY, state.selectedScenarioId);
+      if (state.dashboard) renderDashboardScenario(state.dashboard);
+    };
+  }
+
+  const saveScenarioBtn = document.getElementById("btn-save-scenario");
+  if (saveScenarioBtn) {
+    saveScenarioBtn.onclick = () => {
+      const nameInput = document.getElementById("scenario-save-name");
+      const name = (nameInput?.value || "").trim() || `Szenario ${loadSavedScenarios().length + 1}`;
+      const newScenario = {
+        ...state.draftScenario,
+        id: `custom_${Date.now()}`,
+        name,
+        wishIds: Array.isArray(state.draftScenario.wishIds) ? [...state.draftScenario.wishIds] : "all",
+        saleIds: Array.isArray(state.draftScenario.saleIds) ? [...state.draftScenario.saleIds] : [],
+      };
+      const saved = loadSavedScenarios();
+      saved.push(newScenario);
+      localStorage.setItem(SCENARIOS_KEY, JSON.stringify(saved));
+      state.selectedScenarioId = newScenario.id;
+      localStorage.setItem(ACTIVE_SCENARIO_KEY, newScenario.id);
+      if (nameInput) nameInput.value = "";
+      if (state.dashboard) renderDashboardScenario(state.dashboard);
+      toast(`Szenario „${name}“ gespeichert und in der Übersicht gewählt.`);
+    };
+  }
 
   // Quick paste
   document.getElementById("btn-quick-parse").onclick = async () => {

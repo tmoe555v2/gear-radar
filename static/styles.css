@@ -764,3 +764,156 @@ textarea,
   font-size: 13.5px;
   color: var(--text);
 }
+
+/* Scenario Visualization & Calculator */
+.scenario-select,
+.scenario-name-input {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.scenario-select {
+  min-width: 240px;
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.scenario-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.scenario-delta {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.scenario-delta.is-missing { color: var(--amber); }
+.scenario-delta.is-covered { color: var(--green); }
+
+.scenario-bar-track {
+  display: flex;
+  width: 100%;
+  height: 16px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.scenario-bar-seg {
+  height: 100%;
+  transition: width 0.2s ease;
+}
+
+.seg-cash { background: var(--green); }
+.seg-sales { background: var(--cyan); }
+.seg-savings { background: var(--indigo); }
+.seg-missing {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(245, 158, 11, 0.35),
+    rgba(245, 158, 11, 0.35) 6px,
+    rgba(245, 158, 11, 0.14) 6px,
+    rgba(245, 158, 11, 0.14) 12px
+  );
+}
+
+.scenario-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-bottom: 16px;
+}
+
+.scenario-legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.scenario-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scenario-item-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.4fr) minmax(120px, 1.5fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  background: var(--bg-subtle);
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+
+.scenario-mini-track {
+  height: 8px;
+  background: var(--bg);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.scenario-mini-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.scenario-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.scenario-check-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--bg-subtle);
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.scenario-check-item label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  flex: 1;
+}
+
+.scenario-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.scenario-field-group > label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}

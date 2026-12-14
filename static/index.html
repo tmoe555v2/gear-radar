@@ -28,6 +28,7 @@
       <button class="tab-btn active" data-tab="dashboard">Übersicht</button>
       <button class="tab-btn" data-tab="wishlist">Wunschliste</button>
       <button class="tab-btn" data-tab="inventory">Bestand</button>
+      <button class="tab-btn" data-tab="scenarios">Szenario-Rechner</button>
       <button class="tab-btn" data-tab="monitor">Markt-Monitor</button>
       <button class="tab-btn" data-tab="settings">Einstellungen</button>
     </nav>
@@ -58,12 +59,13 @@
         </div>
       </section>
 
-      <!-- Action Plan -->
+      <!-- Financing Scenario Visualization -->
       <section class="card">
         <div class="card-header">
-          <h2>Nächste Schritte</h2>
+          <h2>Finanzierungsszenario</h2>
+          <select id="dashboard-scenario-select" class="scenario-select" aria-label="Finanzierungsszenario wählen"></select>
         </div>
-        <div id="action-list" class="action-list"></div>
+        <div id="dashboard-scenario-viz"></div>
       </section>
 
       <!-- Seasonal Guidance + Top Deals Preview -->
@@ -96,6 +98,22 @@
       </div>
       <div id="inventory-summary-bar" class="summary-strip"></div>
       <div id="inventory-container" class="stack-list"></div>
+    </main>
+
+    <!-- TAB 4: SZENARIO-RECHNER -->
+    <main class="tab-content" id="tab-scenarios">
+      <div class="section-toolbar">
+        <h2>Szenario-Rechner</h2>
+        <div class="btn-group">
+          <input type="text" id="scenario-save-name" class="scenario-name-input" placeholder="Szenario-Name…" />
+          <button class="btn btn-secondary" id="btn-save-scenario">Speichern</button>
+        </div>
+      </div>
+      <section class="card" id="scenario-calc-viz"></section>
+      <div class="two-col-grid">
+        <section class="card" id="scenario-wish-panel"></section>
+        <section class="card" id="scenario-funding-panel"></section>
+      </div>
     </main>
 
     <!-- TAB 4: MARKT-MONITOR -->
