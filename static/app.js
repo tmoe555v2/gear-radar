@@ -1580,12 +1580,6 @@ function initEvents() {
     await loadDashboard();
   };
   document.getElementById("btn-clear-all").onclick = clearAll;
-  document.getElementById("btn-reset-demo").onclick = async () => {
-    await api("/api/demo/reset", { method: "POST", body: "{}" });
-    state.sim.monthly_savings = null;
-    toast("Integrierter Speicherstand geladen.");
-    await loadDashboard();
-  };
   document.getElementById("btn-export-json").onclick = async () => {
     const data = await api("/api/export");
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
@@ -1610,35 +1604,6 @@ function initEvents() {
       e.target.value = "";
     }
   };
-  document.getElementById("btn-import-json-text").onclick = () => {
-    openModal(
-      "Backup als JSON-Text einfügen",
-      `
-      <form id="json-text-import-form" class="form-grid">
-        <p class="muted full-width">Füge dein exportiertes GearRadar-JSON ein. Vorhandene Daten werden damit ersetzt.</p>
-        <label class="full-width">
-          <span>JSON-Backup</span>
-          <textarea name="json_text" rows="10" required placeholder='{"settings": {...}, "inventory": [...], "wishlist": [...]}'></textarea>
-        </label>
-        <div class="modal-actions full-width">
-          <button type="button" class="btn btn-secondary" onclick="closeModal()">Abbrechen</button>
-          <button type="submit" class="btn btn-primary">Importieren</button>
-        </div>
-      </form>
-      `
-    );
-    document.getElementById("json-text-import-form").onsubmit = async (ev) => {
-      ev.preventDefault();
-      try {
-        const raw = ev.target.json_text.value.trim();
-        const data = JSON.parse(raw);
-        closeModal();
-        await importJsonPayload(data, "Backup aus JSON-Text importiert!");
-      } catch (err) {
-        toast(`Import fehlgeschlagen: ${err.message}`);
-      }
-    };
-  };
   const tokenInput = document.getElementById("github-token-input");
   const updateTokenField = () => {
     const hasTok = Boolean(localStorage.getItem(GITHUB_TOKEN_KEY));
@@ -1646,7 +1611,7 @@ function initEvents() {
       tokenInput.value = "";
       tokenInput.placeholder = hasTok
         ? "✓ GitHub-Token gespeichert (neu eingeben zum Ändern, leer lassen zum Löschen)"
-        : "GitHub-Token (PAT) für Auto-Upload beim Import";
+        : "GitHub-Token (PAT) für Auto-Upload auf GitHub Pages";
     }
   };
   updateTokenField();
@@ -1663,6 +1628,13 @@ function initEvents() {
   };
   document.getElementById("btn-push-github").onclick = async () => {
     try {
+      if (!state.useLocalEngine) {
+        const res = await api("/api/github/push", { method: "POST", body: "{}" });
+        if (res.github_pushed) {
+          toast("Auf GitHub gespeichert — Preise werden in ~30 s neu berechnet.");
+          return;
+        }
+      }
       const exported = await api("/api/export");
       const ok = await pushBackupToGitHub(exported, "Update GearRadar save state via web app", true);
       if (ok) {
@@ -1670,22 +1642,6 @@ function initEvents() {
       }
     } catch (err) {
       toast(`GitHub-Upload fehlgeschlagen: ${err.message}`);
-    }
-  };
-  document.getElementById("btn-sync-github-pages").onclick = async () => {
-    try {
-      const data = await api("/api/export");
-      const hashToken = encodeBackupHash(data);
-      const targetUrl = `https://tmoe555v2.github.io/gear-radar/#import=${hashToken}`;
-      const win = window.open(targetUrl, "_blank", "noopener");
-      if (!win && navigator.clipboard) {
-        await navigator.clipboard.writeText(targetUrl);
-        toast("Popup blockiert — Sync-Link in die Zwischenablage kopiert!");
-      } else {
-        toast("GitHub Pages mit aktuellem Backup geöffnet.");
-      }
-    } catch (err) {
-      toast(`Sync fehlgeschlagen: ${err.message}`);
     }
   };
 }
@@ -1776,13 +1732,23 @@ async function importJsonPayload(data, successMessage = "Backup erfolgreich impo
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error("Backup muss ein JSON-Objekt sein.");
   }
-  await api("/api/import", { method: "POST", body: JSON.stringify(data) });
+  const res = await api("/api/import", { method: "POST", body: JSON.stringify(data) });
   state.sim.monthly_savings = null;
   await loadDashboard();
+  if (res && res.github_pushed) {
+    toast("Importiert & automatisch auf GitHub geladen — Preise werden in ~30 s aktualisiert!");
+    return;
+  }
   try {
     const exported = await api("/api/export");
     const pushed = await pushBackupToGitHub(exported, "Sync GearRadar backup on JSON import", false);
-    toast(pushed ? "Importiert & auf GitHub gespeichert — Preise werden in ~30 s aktualisiert!" : successMessage);
+    if (pushed) {
+      toast("Importiert & auf GitHub gespeichert — Preise werden in ~30 s aktualisiert!");
+    } else if (res && res.github_error) {
+      toast(`${successMessage} (GitHub-Sync: ${res.github_error})`);
+    } else {
+      toast(successMessage);
+    }
   } catch (err) {
     toast(`${successMessage} (GitHub-Sync fehlgeschlagen: ${err.message})`);
   }

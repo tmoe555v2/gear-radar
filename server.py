@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -45,12 +46,72 @@ def _rows_to_dicts(rows: list[Any]) -> list[dict[str, Any]]:
 
 
 class GearRadarState:
-    def __init__(self, db_path: Path = DEFAULT_DB_PATH) -> None:
+    def __init__(self, db_path: Path = DEFAULT_DB_PATH, sync_github: bool = False) -> None:
         self.db_path = db_path
+        self.sync_github = sync_github
         init_db(self.db_path, seed_demo=True)
 
     def conn(self):
         return get_connection(self.db_path)
+
+
+def _export_state_dict(conn) -> dict[str, Any]:
+    return {
+        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "settings": get_settings(conn),
+        "inventory": _rows_to_dicts(conn.execute("SELECT * FROM inventory_items").fetchall()),
+        "wishlist": _rows_to_dicts(conn.execute("SELECT * FROM wishlist_items").fetchall()),
+        "watches": _rows_to_dicts(conn.execute("SELECT * FROM watches").fetchall()),
+        "listings": _rows_to_dicts(conn.execute("SELECT * FROM listings").fetchall()),
+        "sold_comps": _rows_to_dicts(conn.execute("SELECT * FROM sold_comps").fetchall()),
+        "price_history": _rows_to_dicts(conn.execute("SELECT * FROM price_history").fetchall()),
+    }
+
+
+def _sync_save_to_github(data: dict[str, Any], commit_message: str) -> tuple[bool, str]:
+    """Write static/default-save.json and push to GitHub origin/main."""
+    repo_root = Path(__file__).resolve().parent
+    save_path = STATIC_DIR / "default-save.json"
+    save_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    try:
+        subprocess.run(
+            ["git", "add", "static/default-save.json"],
+            cwd=str(repo_root),
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        diff_res = subprocess.run(
+            ["git", "diff", "--cached", "--quiet"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if diff_res.returncode != 0:
+            subprocess.run(
+                ["git", "commit", "-m", commit_message],
+                cwd=str(repo_root),
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        subprocess.run(
+            ["git", "push", "origin", "main"],
+            cwd=str(repo_root),
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        return True, ""
+    except subprocess.CalledProcessError as exc:
+        err = (exc.stderr or exc.stdout or str(exc)).strip()
+        return False, err[:240]
+    except Exception as exc:
+        return False, str(exc)[:240]
 
 
 def build_dashboard_payload(
@@ -187,16 +248,7 @@ def make_handler(state: GearRadarState):
                 with DB_LOCK:
                     conn = state.conn()
                     try:
-                        data = {
-                            "exported_at": datetime.now().isoformat(timespec="seconds"),
-                            "settings": get_settings(conn),
-                            "inventory": _rows_to_dicts(conn.execute("SELECT * FROM inventory_items").fetchall()),
-                            "wishlist": _rows_to_dicts(conn.execute("SELECT * FROM wishlist_items").fetchall()),
-                            "watches": _rows_to_dicts(conn.execute("SELECT * FROM watches").fetchall()),
-                            "listings": _rows_to_dicts(conn.execute("SELECT * FROM listings").fetchall()),
-                            "sold_comps": _rows_to_dicts(conn.execute("SELECT * FROM sold_comps").fetchall()),
-                            "price_history": _rows_to_dicts(conn.execute("SELECT * FROM price_history").fetchall()),
-                        }
+                        data = _export_state_dict(conn)
                     finally:
                         conn.close()
                 self._send_json(data)
@@ -263,9 +315,28 @@ def make_handler(state: GearRadarState):
                     conn = state.conn()
                     try:
                         import_state(conn, body)
+                        exported = _export_state_dict(conn)
                     finally:
                         conn.close()
-                self._send_json({"ok": True})
+                if state.sync_github:
+                    pushed, err = _sync_save_to_github(exported, "Sync GearRadar backup on local import")
+                    self._send_json({"ok": True, "github_pushed": pushed, "github_error": err})
+                else:
+                    self._send_json({"ok": True, "github_pushed": False})
+                return
+
+            if path == "/api/github/push":
+                with DB_LOCK:
+                    conn = state.conn()
+                    try:
+                        exported = _export_state_dict(conn)
+                    finally:
+                        conn.close()
+                if state.sync_github:
+                    pushed, err = _sync_save_to_github(exported, "Sync GearRadar save state from local server")
+                    self._send_json({"ok": True, "github_pushed": pushed, "github_error": err})
+                else:
+                    self._send_json({"ok": True, "github_pushed": False, "github_error": "GitHub-Sync deaktiviert"})
                 return
 
             if path == "/api/inventory":
@@ -834,7 +905,7 @@ def _background_monitor_loop(state: GearRadarState, stop_event: threading.Event)
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8765) -> None:
-    state = GearRadarState()
+    state = GearRadarState(sync_github=True)
     stop_event = threading.Event()
     monitor_thread = threading.Thread(
         target=_background_monitor_loop, args=(state, stop_event), daemon=True
