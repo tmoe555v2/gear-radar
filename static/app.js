@@ -130,7 +130,6 @@ function renderAll() {
   document.getElementById("sim-tradein").checked = state.sim.instant_tradein;
 
   renderKpis(d);
-  renderCashflowChart(d.cashflow);
   renderActions(d.actions);
   renderSeasonal(d.seasonal);
   renderTopDealsPreview(d.listings);
@@ -198,78 +197,6 @@ function renderKpis(d) {
       </div>`
     )
     .join("");
-}
-
-function renderCashflowChart(cashflow) {
-  const wrap = document.getElementById("cashflow-chart");
-  const pts = cashflow.points || [];
-  if (!pts.length) {
-    wrap.innerHTML = `<p class="muted">Keine Prognosedaten.</p>`;
-    return;
-  }
-
-  const w = 640;
-  const h = 255;
-  const pad = { top: 20, right: 20, bottom: 34, left: 60 };
-  const iw = w - pad.left - pad.right;
-  const ih = h - pad.top - pad.bottom;
-
-  const maxLine = Math.max(
-    1000,
-    ...pts.map((p) => p.with_sales),
-    ...(cashflow.milestones || []).map((m) => m.cumulative_cost)
-  );
-  const yMax = Math.ceil(maxLine / 500) * 500;
-
-  const xAt = (idx) => pad.left + (idx / Math.max(1, pts.length - 1)) * iw;
-  const yAt = (val) => pad.top + ih - (Math.min(yMax, Math.max(0, val)) / yMax) * ih;
-
-  const polyWithSales = pts.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.with_sales).toFixed(1)}`).join(" ");
-  const polyCashOnly = pts.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.cash_only).toFixed(1)}`).join(" ");
-
-  let gridHtml = "";
-  for (let s = 0; s <= 4; s++) {
-    const val = (yMax / 4) * s;
-    const y = yAt(val);
-    gridHtml += `<line x1="${pad.left}" y1="${y}" x2="${w - pad.right}" y2="${y}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3 3" />`;
-    gridHtml += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" fill="#a9b4c8" font-size="12">${Math.round(val)}€</text>`;
-  }
-
-  let xLabels = "";
-  pts.forEach((p, i) => {
-    if (i % 2 === 0 || i === pts.length - 1) {
-      xLabels += `<text x="${xAt(i)}" y="${h - 10}" text-anchor="middle" fill="#a9b4c8" font-size="12">${esc(p.label)}</text>`;
-    }
-  });
-
-  let milestoneLines = "";
-  (cashflow.milestones || []).slice(0, 4).forEach((m) => {
-    const y = yAt(m.cumulative_cost);
-    milestoneLines += `
-      <line x1="${pad.left}" y1="${y}" x2="${w - pad.right}" y2="${y}" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="5 4" opacity="0.8" />
-      <text x="${w - pad.right - 4}" y="${y - 4}" text-anchor="end" fill="#fcd34d" font-size="12" font-weight="600">
-        #${m.priority} ${esc(m.name.slice(0, 26))} (${Math.round(m.cumulative_cost)}€)
-      </text>
-    `;
-  });
-
-  const dotsWithSales = pts
-    .map(
-      (p, i) =>
-        `<circle cx="${xAt(i)}" cy="${yAt(p.with_sales)}" r="3.5" fill="#06b6d4"><title>${esc(p.label)}: ${eur(p.with_sales)} (inkl. Verkäufe)</title></circle>`
-    )
-    .join("");
-
-  wrap.innerHTML = `
-    <svg viewBox="0 0 ${w} ${h}">
-      ${gridHtml}
-      ${milestoneLines}
-      <polyline fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="4 3" points="${polyCashOnly}" />
-      <polyline fill="none" stroke="#06b6d4" stroke-width="3" points="${polyWithSales}" />
-      ${dotsWithSales}
-      ${xLabels}
-    </svg>
-  `;
 }
 
 function renderActions(actions) {
