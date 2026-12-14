@@ -785,7 +785,6 @@ function renderWatches(watches) {
             .join("")}
         </div>
         <div class="btn-group" style="margin-top:6px;">
-          <button class="btn btn-small btn-secondary" onclick="checkSingleWatch(${w.id})">🔄 Prüfen</button>
           <button class="btn btn-small btn-ghost" onclick="openWatchModal(${w.id})">Bearbeiten</button>
           <button class="btn btn-small btn-danger" onclick="deleteResource('watches', ${w.id})">Löschen</button>
         </div>
@@ -1723,13 +1722,6 @@ async function deleteResource(resource, id) {
   await loadDashboard();
 }
 
-async function checkSingleWatch(id) {
-  toast("Prüfe Suchprofil...");
-  const res = await api(`/api/watches/${id}/check`, { method: "POST", body: "{}" });
-  toast(res.message || "Prüfung abgeschlossen.");
-  await loadDashboard();
-}
-
 /* ---------------- Event Listeners ---------------- */
 
 function initEvents() {
@@ -1803,12 +1795,6 @@ function initEvents() {
   };
   document.getElementById("listings-filter-status").onchange = () => {
     renderListings(state.dashboard.listings);
-  };
-  document.getElementById("btn-check-all-watches").onclick = async () => {
-    toast("Prüfe alle aktiven Suchprofile...");
-    const res = await api("/api/watches/check-all", { method: "POST", body: "{}" });
-    toast(res.message || `${res.checked} Suchprofile geprüft.`);
-    await loadDashboard();
   };
 
   // Settings form
