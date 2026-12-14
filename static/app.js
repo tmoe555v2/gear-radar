@@ -101,16 +101,6 @@ function renderAll() {
   alertBadge.textContent = String(d.unread_alerts || 0);
   alertBadge.classList.toggle("hidden", !d.unread_alerts);
 
-  // Sync simulator sliders
-  const simSav = document.getElementById("sim-savings");
-  simSav.value = String(state.sim.monthly_savings ?? d.settings.monthly_savings);
-  document.getElementById("sim-savings-val").textContent = `${simSav.value} €`;
-
-  const simDisc = document.getElementById("sim-discount");
-  simDisc.value = String(state.sim.private_discount_pct);
-  document.getElementById("sim-discount-val").textContent = `${simDisc.value > 0 ? "+" : ""}${simDisc.value} %`;
-  document.getElementById("sim-tradein").checked = state.sim.instant_tradein;
-
   renderKpis(d);
   renderDashboardScenario(d);
   renderTopDealsPreview(d.listings);
@@ -1863,34 +1853,6 @@ function initEvents() {
       parsed.wishlist_item_id = state.dashboard.wishlist[0].id;
     }
     openListingModal(null, parsed);
-  };
-
-  // Simulator controls
-  let simTimer = null;
-  const triggerSim = () => {
-    clearTimeout(simTimer);
-    simTimer = setTimeout(() => loadDashboard(), 90);
-  };
-
-  document.getElementById("sim-savings").oninput = (e) => {
-    state.sim.monthly_savings = Number(e.target.value);
-    document.getElementById("sim-savings-val").textContent = `${e.target.value} €`;
-    triggerSim();
-  };
-  document.getElementById("sim-discount").oninput = (e) => {
-    state.sim.private_discount_pct = Number(e.target.value);
-    document.getElementById("sim-discount-val").textContent = `${e.target.value > 0 ? "+" : ""}${e.target.value} %`;
-    triggerSim();
-  };
-  document.getElementById("sim-tradein").onchange = (e) => {
-    state.sim.instant_tradein = e.target.checked;
-    triggerSim();
-  };
-  document.getElementById("btn-reset-sim").onclick = () => {
-    state.sim.monthly_savings = state.dashboard.settings.monthly_savings;
-    state.sim.private_discount_pct = 0;
-    state.sim.instant_tradein = false;
-    loadDashboard();
   };
 
   // Monitor filters & actions
