@@ -20,6 +20,7 @@ const state = {
     saleMode: "private",
     saleIds: [],
     financingMode: "cash",
+    itemFinancingModes: {},
     saveMonths: 0,
   },
 };
@@ -260,34 +261,34 @@ function evaluateScenario(d, scenario) {
       ? activeWish
       : activeWish.filter((w) => Array.isArray(scenario.wishIds) && scenario.wishIds.includes(w.id));
 
-  const finMonths =
-    scenario.financingMode === "zero_12"
-      ? 12
-      : scenario.financingMode === "zero_24"
-        ? 24
-        : scenario.financingMode === "zero_36"
-          ? 36
-          : 0;
-
   let cashRequired = 0;
   let financedTotal = 0;
   let totalTargetCost = 0;
+  let totalMonthlyRate = 0;
 
   const itemCosts = selectedWish.map((w) => {
     const target = Number(w.target_price || 0);
     const dealerPrice = Number(w.financing_comparison?.dealer_price || 0);
-    const canFinance = finMonths > 0 && dealerPrice > 0;
-    const itemCash = canFinance ? 0 : target;
-    const itemFinanced = canFinance ? dealerPrice : 0;
+    const mode =
+      (scenario.itemFinancingModes && scenario.itemFinancingModes[w.id]) || scenario.financingMode || "cash";
+    const itemFinMonths =
+      mode === "zero_12" ? 12 : mode === "zero_24" ? 24 : mode === "zero_36" ? 36 : 0;
+    const isFinanced = itemFinMonths > 0;
+    const finBase = dealerPrice > 0 ? dealerPrice : target;
+    const itemCash = isFinanced ? 0 : target;
+    const itemFinanced = isFinanced ? finBase : 0;
+    const itemRate = isFinanced ? finBase / itemFinMonths : 0;
     cashRequired += itemCash;
     financedTotal += itemFinanced;
-    totalTargetCost += canFinance ? dealerPrice : target;
+    totalTargetCost += isFinanced ? finBase : target;
+    totalMonthlyRate += itemRate;
     return {
       id: w.id,
       name: w.name,
       cashNeed: itemCash,
       financedAmount: itemFinanced,
-      monthlyRate: canFinance ? dealerPrice / finMonths : 0,
+      finMonths: itemFinMonths,
+      monthlyRate: itemRate,
     };
   });
 
@@ -313,7 +314,7 @@ function evaluateScenario(d, scenario) {
   const diff = availableCash - cashRequired;
   const missingEur = diff < 0 ? Math.abs(diff) : 0;
   const surplusEur = diff >= 0 ? diff : 0;
-  const monthlyRate = finMonths > 0 ? financedTotal / finMonths : 0;
+  const monthlyRate = totalMonthlyRate;
 
   let remainingPool = availableCash;
   const items = itemCosts.map((it) => {
@@ -332,7 +333,6 @@ function evaluateScenario(d, scenario) {
     cashRequired,
     financedTotal,
     totalTargetCost,
-    finMonths,
     monthlyRate,
     monthlySavings,
     spendableNow,
@@ -366,8 +366,8 @@ function renderScenarioVisualization(el, d, scenario) {
     : `Gedeckt (+${eur(res.surplusEur)} Puffer)`;
 
   const rateNote =
-    res.finMonths > 0 && res.financedTotal > 0
-      ? `<span class="badge ${res.monthlyRate <= res.monthlySavings ? "badge-green" : "badge-amber"}">0%-Rate: ${eur(res.monthlyRate)}/Mon. (${res.finMonths}×)</span>`
+    res.financedTotal > 0
+      ? `<span class="badge ${res.monthlyRate <= res.monthlySavings ? "badge-green" : "badge-amber"}">0%-Rate gesamt: ${eur(res.monthlyRate)}/Mon.</span>`
       : "";
 
   el.innerHTML = `
@@ -398,7 +398,7 @@ function renderScenarioVisualization(el, d, scenario) {
         .map((it) => {
           const rightText =
             it.financedAmount > 0
-              ? `0%: ${eur(it.monthlyRate)}/Mon.`
+              ? `0% (${it.finMonths}×): ${eur(it.monthlyRate)}/Mon.`
               : it.missing > 0.5
                 ? `Fehlt ${eur(it.missing)}`
                 : `Gedeckt (${eur(it.cashNeed)})`;
@@ -462,16 +462,24 @@ function renderScenarioCalculator(d) {
       ${
         activeWish.length
           ? activeWish
-              .map(
-                (w) => `
+              .map((w) => {
+                const mode =
+                  (draft.itemFinancingModes && draft.itemFinancingModes[w.id]) || draft.financingMode || "cash";
+                return `
           <div class="scenario-check-item">
             <label>
               <input type="checkbox" class="sc-wish-cb" value="${w.id}" ${selectedWishSet.has(w.id) ? "checked" : ""} />
               <span>${esc(w.name)}</span>
             </label>
+            <select class="sc-wish-fin" data-wish-id="${w.id}" aria-label="Finanzierungsart für ${esc(w.name)}">
+              <option value="cash"${mode === "cash" ? " selected" : ""}>Barkauf</option>
+              <option value="zero_12"${mode === "zero_12" ? " selected" : ""}>0% (12 Mon.)</option>
+              <option value="zero_24"${mode === "zero_24" ? " selected" : ""}>0% (24 Mon.)</option>
+              <option value="zero_36"${mode === "zero_36" ? " selected" : ""}>0% (36 Mon.)</option>
+            </select>
             <strong>${eur(w.target_price)}</strong>
-          </div>`
-              )
+          </div>`;
+              })
               .join("")
           : `<p class="muted">Keine offenen Wunsch-Artikel.</p>`
       }
@@ -483,7 +491,7 @@ function renderScenarioCalculator(d) {
       <h3>Finanzierung &amp; Gegenverkäufe</h3>
     </div>
     <div class="scenario-field-group">
-      <label for="sc-financing-mode">Finanzierungsart</label>
+      <label for="sc-financing-mode">Standard für alle Artikel</label>
       <select id="sc-financing-mode" class="scenario-select">
         <option value="cash"${draft.financingMode === "cash" ? " selected" : ""}>Barkauf</option>
         <option value="zero_12"${draft.financingMode === "zero_12" ? " selected" : ""}>0%-Finanzierung (12 Monate)</option>
@@ -540,6 +548,15 @@ function renderScenarioCalculator(d) {
     };
   });
 
+  wishPanel.querySelectorAll(".sc-wish-fin").forEach((sel) => {
+    sel.onchange = () => {
+      const wid = Number(sel.dataset.wishId);
+      if (!draft.itemFinancingModes) draft.itemFinancingModes = {};
+      draft.itemFinancingModes[wid] = sel.value;
+      renderScenarioVisualization(vizEl, d, draft);
+    };
+  });
+
   const toggleAllBtn = document.getElementById("btn-scenario-toggle-all");
   if (toggleAllBtn) {
     toggleAllBtn.onclick = () => {
@@ -551,7 +568,8 @@ function renderScenarioCalculator(d) {
 
   document.getElementById("sc-financing-mode").onchange = (e) => {
     draft.financingMode = e.target.value;
-    renderScenarioVisualization(vizEl, d, draft);
+    draft.itemFinancingModes = {};
+    renderScenarioCalculator(d);
   };
   document.getElementById("sc-sale-mode").onchange = (e) => {
     draft.saleMode = e.target.value;
@@ -1857,6 +1875,7 @@ function initEvents() {
         name,
         wishIds: Array.isArray(state.draftScenario.wishIds) ? [...state.draftScenario.wishIds] : "all",
         saleIds: Array.isArray(state.draftScenario.saleIds) ? [...state.draftScenario.saleIds] : [],
+        itemFinancingModes: { ...(state.draftScenario.itemFinancingModes || {}) },
       };
       const saved = loadSavedScenarios();
       saved.push(newScenario);
