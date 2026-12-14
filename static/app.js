@@ -1572,28 +1572,6 @@ function initEvents() {
       e.target.value = "";
     }
   };
-  const tokenInput = document.getElementById("github-token-input");
-  const updateTokenField = () => {
-    const hasTok = Boolean(localStorage.getItem(GITHUB_TOKEN_KEY));
-    if (tokenInput) {
-      tokenInput.value = "";
-      tokenInput.placeholder = hasTok
-        ? "✓ GitHub-Token gespeichert (neu eingeben zum Ändern, leer lassen zum Löschen)"
-        : "GitHub-Token (PAT) für Auto-Upload auf GitHub Pages";
-    }
-  };
-  updateTokenField();
-  document.getElementById("btn-save-github-token").onclick = () => {
-    const val = (tokenInput?.value || "").trim();
-    if (val) {
-      localStorage.setItem(GITHUB_TOKEN_KEY, val);
-      toast("GitHub-Token lokal im Browser gespeichert.");
-    } else {
-      localStorage.removeItem(GITHUB_TOKEN_KEY);
-      toast("GitHub-Token entfernt.");
-    }
-    updateTokenField();
-  };
   document.getElementById("btn-push-github").onclick = async () => {
     try {
       const exported = await api("/api/export");
@@ -1641,7 +1619,7 @@ async function pushBackupToGitHub(data, commitMessage = "Sync GearRadar backup",
   const token = (localStorage.getItem(GITHUB_TOKEN_KEY) || "").trim();
   if (!token) {
     if (interactive) {
-      toast("Bitte zuerst unten dein GitHub-Token (PAT) speichern.");
+      toast("GitHub-Sync noch nicht aktiviert — bitte einmalig Aktivierungslink öffnen.");
     }
     return false;
   }
@@ -1722,7 +1700,7 @@ async function importJsonPayload(data, successMessage = "Backup erfolgreich impo
       toast("Importiert & auf GitHub geladen — Preise aktualisieren sich gleich automatisch.");
       pollPriceCacheRefresh();
     } else {
-      toast(`${successMessage} Für Auto-Upload auf GitHub einmalig unter Einstellungen dein GitHub-Token speichern.`);
+      toast(`${successMessage} (GitHub-Sync noch nicht in diesem Browser aktiviert.)`);
     }
   } catch (err) {
     toast(`${successMessage} (GitHub-Upload fehlgeschlagen: ${err.message})`);
@@ -1733,23 +1711,33 @@ async function tryImportFromHash() {
   const rawHash = window.location.hash ? window.location.hash.slice(1) : "";
   if (!rawHash) return false;
   const params = new URLSearchParams(rawHash);
+  const ghToken = (params.get("gh") || "").trim();
   const token = params.get("import");
-  if (!token) return false;
-  try {
-    const data = decodeBackupHash(token);
-    await api("/api/import", { method: "POST", body: JSON.stringify(data) });
-    state.sim.monthly_savings = null;
+  let handled = false;
+  if (ghToken) {
+    localStorage.setItem(GITHUB_TOKEN_KEY, ghToken);
+    toast("GitHub-Sync für diesen Browser aktiviert!");
+    handled = true;
+  }
+  if (token) {
+    try {
+      const data = decodeBackupHash(token);
+      await api("/api/import", { method: "POST", body: JSON.stringify(data) });
+      state.sim.monthly_savings = null;
+      toast("Backup aus Link erfolgreich importiert!");
+      handled = true;
+    } catch (err) {
+      toast(`Link-Import fehlgeschlagen: ${err.message}`);
+    }
+  }
+  if (handled) {
     if (window.history && window.history.replaceState) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     } else {
       window.location.hash = "";
     }
-    toast("Backup aus Link erfolgreich importiert!");
-    return true;
-  } catch (err) {
-    toast(`Link-Import fehlgeschlagen: ${err.message}`);
-    return false;
   }
+  return handled;
 }
 
 async function loadStaticCaches() {
