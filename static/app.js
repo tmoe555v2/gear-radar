@@ -566,6 +566,7 @@ function renderPriceHistorySelector(wishlist, priceHistory) {
 
 function renderPriceHistoryChart(wish, priceHistory, wishId) {
   const wrap = document.getElementById("price-history-chart");
+  if (!wrap) return;
   const points = (priceHistory || []).filter((p) => !wishId || p.wishlist_item_id === wishId);
   if (!points.length) {
     wrap.innerHTML = `<p class="muted">Für dieses Gear gibt es noch keine Preis-Historie. Erfasse Angebote, um den Preisverlauf zu verfolgen.</p>`;

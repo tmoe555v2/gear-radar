@@ -31,6 +31,10 @@ jobs:
           python-version: "3.12"
       - name: Refresh Rebuy trade-in cache
         run: python3 scripts/update_tradein_prices.py --best-effort
+      - name: Cache-bust static assets
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:8}"
+          sed -i "s/?v=[a-zA-Z0-9_-]*/?v=${SHORT_SHA}/g" static/index.html
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload static artifact
