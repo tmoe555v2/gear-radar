@@ -450,11 +450,6 @@ function renderInventory(inventory, budget) {
             <strong>${esc(item.selling_channel)}</strong>
             <div class="muted">~${item.effective_days_to_sell} Tage</div>
           </div>
-          <div class="meta-cell">
-            <label>Wertverlust</label>
-            <strong>~${eur(item.monthly_loss_eur)} / Mon.</strong>
-            <div class="muted">Nutzung: ${esc(item.usage_frequency)}</div>
-          </div>
         </div>
         <div class="item-footer">
           <div class="platform-links">
