@@ -458,17 +458,191 @@
     return val;
   }
 
-  function parseListingText(rawText) {
+  const PAGE_BOILERPLATE_PREFIXES = [
+    "zum hauptinhalt",
+    "stöbern in kategorien",
+    "suchbegriff eingeben",
+    "alle kategorien",
+    "finden",
+    "erweitert",
+    "hallo",
+    "einloggen",
+    "neu anmelden",
+    "tägliche deals",
+    "hilfe",
+    "beobachtungsliste",
+    "mein ebay",
+    "warenkorb",
+    "zurück zur startseite",
+    "alle filter",
+    "artikelzustand",
+    "artikelstandort",
+    "lieferoptionen",
+    "sortieren",
+    "beste ergebnisse",
+    "neueste zuerst",
+    "ergebnisse für",
+    "kleinanzeigen",
+    "anzeige aufgeben",
+    "meins",
+    "nachrichten",
+    "merkliste",
+    "direkt kaufen",
+    "versand möglich",
+    "nur abholung",
+    "shop on ebay",
+    "verwandte suchanfragen",
+    "gesponsert",
+    "anzeige",
+    "mehr anzeigen",
+    "wird in neuem fenster",
+    "sofort-kaufen",
+    "preisvorschlag",
+    "oder preisvorschlag",
+    "gebote",
+    "kostenloser versand",
+    "kostenlose rücksendung",
+    "gewerblich",
+    "privat",
+    "aus deutschland",
+    "aus europa",
+    "lieferung bis",
+    "neues angebot",
+    "in den warenkorb",
+    "auf die beobachtungsliste",
+    "beschreibung",
+    "artikelmerkmale",
+    "angaben zum verkäufer",
+    "impressum",
+    "datenschutz",
+    "cookie",
+    "teilen",
+    "merken",
+    "melden",
+    "folge ich",
+  ];
+
+  const BULK_ACCESSORY_EXCLUDES = [
+    "defekt",
+    "bastler",
+    "leerkarton",
+    "nur karton",
+    "nur ovp",
+    "ersatzteil",
+    "akku",
+    "ladegerät",
+    "netzteil",
+    "handbuch",
+    "bedienungsanleitung",
+    "cage",
+    "rig",
+    "tasche",
+    "rucksack",
+    "displayschutz",
+    "schutzfolie",
+    "objektivdeckel",
+    "augenmuschel",
+    "dummy",
+  ];
+
+  function isBoilerplateLine(line) {
+    const low = String(line || "").trim().toLowerCase();
+    if (!low || low.length < 4) return true;
+    if (low.startsWith("http://") || low.startsWith("https://")) return true;
+    if (low.includes(" > ") || low.includes(" › ")) return true;
+    if (/^(?:unter|über|bis|ab)\s+\d+/i.test(low)) return true;
+    if (PAGE_BOILERPLATE_PREFIXES.some((p) => low === p || low.startsWith(`${p} `) || low.startsWith(`${p}:`))) {
+      return true;
+    }
+    return false;
+  }
+
+  function isMonthlyOrShippingPriceLine(line) {
+    const low = String(line || "").trim().toLowerCase();
+    return (
+      low.startsWith("+") ||
+      low.startsWith("zzgl") ||
+      low.includes("versand") ||
+      low.includes("/ mon") ||
+      low.includes("monatl") ||
+      low.includes("rate") ||
+      low.includes("finanzier") ||
+      low.includes("mwst") ||
+      low.includes("rabatt")
+    );
+  }
+
+  function matchWishlistItem(title, wishlist = []) {
+    const tLow = String(title || "")
+      .toLowerCase()
+      .replace(/[–—]/g, "-")
+      .replace(/\s+/g, " ");
+    const tCompact = tLow.replace(/[\s\-/]+/g, "");
+    if (!tLow || !Array.isArray(wishlist) || !wishlist.length) {
+      return { wishlist_item_id: null, conflict_reason: "" };
+    }
+
+    // Detect Sony Alpha 7 S3 vs sibling A7 III / A7R / A7 IV conflicts cleanly
+    const isSonyA7S3Title =
+      /a7s\s*(?:iii|3|m3)|7s\s*(?:iii|3|m3)|ilce-?7sm3|7sm3/.test(tLow);
+    const isSonySiblingTitle =
+      !isSonyA7S3Title &&
+      /(?:alpha\s*7|a7)\s*(?:ii|iii|iv|r\s*(?:ii|iii|iv|v)?|c\s*(?:ii)?|m2|m3|m4)|ilce-?7(?:m2|m3|m4|r|c)/.test(tLow);
+
+    let bestWish = null;
+    let bestScore = 0;
+    let conflictReason = "";
+
+    for (const w of wishlist) {
+      if (!w || w.status === "gekauft") continue;
+      const wName = String(w.name || "").toLowerCase().replace(/[–—]/g, "-");
+      const wIsA7S3 = /7\s*s\s*(?:3|iii)|a7s\s*(?:3|iii)|7sm3/.test(wName);
+
+      if (wIsA7S3) {
+        if (isSonyA7S3Title) {
+          return { wishlist_item_id: w.id, conflict_reason: "" };
+        }
+        if (isSonySiblingTitle && !conflictReason) {
+          conflictReason = `Anderes Modell (nicht ${w.name})`;
+        }
+        continue;
+      }
+
+      const tokens = wName
+        .split(/[\s\-/,()]+/)
+        .map((tk) => tk.trim())
+        .filter((tk) => tk.length >= 2 && !["mit", "für", "und", "the", "von"].includes(tk));
+      if (!tokens.length) continue;
+
+      let hits = 0;
+      for (const tk of tokens) {
+        if (tLow.includes(tk) || tCompact.includes(tk)) hits += 1;
+      }
+      const ratio = hits / tokens.length;
+      if (ratio >= 0.6 && hits > bestScore) {
+        bestScore = hits;
+        bestWish = w;
+      }
+    }
+
+    return {
+      wishlist_item_id: bestWish ? bestWish.id : null,
+      conflict_reason: bestWish ? "" : conflictReason,
+    };
+  }
+
+  function parseListingText(rawText, wishlist = []) {
     const text = String(rawText || "").trim();
     const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const urlMatch = text.match(/https?:\/\/[^\s<>"']+/);
-    const url = urlMatch ? urlMatch[0] : "";
+    const urls = text.match(/https?:\/\/[^\s<>"']+/g) || [];
+    const preferredUrl =
+      urls.find((u) => /\/(?:itm|s-anzeige|product|p)\//i.test(u)) || urls[0] || "";
     const low = text.toLowerCase();
 
     let platform = "Sonstige";
     if (low.includes("kleinanzeigen")) platform = "Kleinanzeigen";
-    else if (low.includes("mpb.com") || low.includes("mpb")) platform = "MPB";
-    else if (low.includes("ebay.")) platform = "eBay.de";
+    else if (low.includes("mpb.com") || /\bmpb\b/.test(low)) platform = "MPB";
+    else if (low.includes("ebay.") || (low.includes("sofort-kaufen") && low.includes("beobachtungsliste"))) platform = "eBay.de";
     else if (low.includes("calumet")) platform = "Calumet";
     else if (low.includes("dslr-forum")) platform = "DSLR-Forum";
 
@@ -476,7 +650,7 @@
     if (
       platform === "MPB" ||
       platform === "Calumet" ||
-      ["händler", "gewährleistung", "garantie vom händler", "mwst", "rebuy"].some((k) => low.includes(k))
+      ["händler", "gewerblich", "gewährleistung", "garantie vom händler", "mwst", "rebuy"].some((k) => low.includes(k))
     ) {
       seller_type = "Händler";
     }
@@ -490,20 +664,190 @@
       condition = "Gut";
     }
 
-    const price = extractPriceFromText(text) || 0;
-    const shutter_count = extractShutterCount(text);
-    let shipping = 0;
-    const sm = low.match(/(?:\+|zzgl\.?|versand[:\s]*)\s*(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:€|eur)/);
-    if (sm && !low.includes("inkl")) shipping = parseGermanNumber(sm[1]) || 0;
-
-    let title = "Gebraucht-Angebot";
-    for (const ln of lines) {
-      if (!ln.startsWith("http")) {
-        title = ln.slice(0, 140);
-        break;
+    let price = 0;
+    let priceLineIdx = -1;
+    let fallbackPrice = 0;
+    for (let i = 0; i < lines.length; i += 1) {
+      const ln = lines[i];
+      if (isMonthlyOrShippingPriceLine(ln)) continue;
+      const p = extractPriceFromText(ln);
+      if (p !== null && p > 0) {
+        if (!fallbackPrice) fallbackPrice = p;
+        if (p >= 20) {
+          price = p;
+          priceLineIdx = i;
+          break;
+        }
       }
     }
-    return { title, platform, seller_type, price, shipping: Math.round(shipping * 100) / 100, condition, shutter_count, url };
+    if (!price) price = fallbackPrice || extractPriceFromText(text) || 0;
+
+    const shutter_count = extractShutterCount(text);
+    let shipping = 0;
+    const shipLine = lines.find((l) => {
+      const ll = l.toLowerCase();
+      return (
+        (ll.startsWith("+") || ll.includes("versand") || ll.startsWith("zzgl")) &&
+        !ll.includes("kostenlos") &&
+        !ll.includes("inkl")
+      );
+    });
+    const shipFromLine = shipLine ? extractPriceFromText(shipLine) : null;
+    if (shipFromLine !== null && shipFromLine > 0 && shipFromLine < 80) {
+      shipping = shipFromLine;
+    } else {
+      const sm = low.match(/(?:\+|zzgl\.?|versand[:\s]*)\s*(?:(?:€|eur)\s*)?(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:€|eur)/);
+      if (sm && !low.includes("inkl")) shipping = parseGermanNumber(sm[1]) || 0;
+    }
+
+    let location = "";
+    const locMatch = text.match(/(?:Artikelstandort[:\s]+)?(\d{5}\s+[A-ZÄÖÜ][A-Za-zäöüÄÖÜß\s-]{2,30})/);
+    if (locMatch) location = locMatch[1].trim();
+
+    let title = "Gebraucht-Angebot";
+    const isGoodTitle = (ln) => {
+      if (isBoilerplateLine(ln) || isMonthlyOrShippingPriceLine(ln)) return false;
+      if (!/[a-zäöüß]{3,}/i.test(ln) || ln.length < 8) return false;
+      if (/^(?:eur|€|\d+[.,\s€]*$|zustand:|standort:|versand:|lieferung|privat|gewerblich)/i.test(ln)) return false;
+      return true;
+    };
+
+    // Prefer a clean descriptive line closely preceding the price on full-page Cmd+A pastes
+    if (priceLineIdx > 0) {
+      for (let i = priceLineIdx - 1; i >= Math.max(0, priceLineIdx - 10); i -= 1) {
+        if (isGoodTitle(lines[i])) {
+          title = lines[i].slice(0, 140);
+          break;
+        }
+      }
+    }
+    if (title === "Gebraucht-Angebot") {
+      for (const ln of lines) {
+        if (isGoodTitle(ln)) {
+          title = ln.slice(0, 140);
+          break;
+        }
+      }
+    }
+
+    const match = matchWishlistItem(title, wishlist);
+    return {
+      title,
+      platform,
+      seller_type,
+      price,
+      shipping: Math.round(shipping * 100) / 100,
+      condition,
+      shutter_count,
+      location,
+      url: preferredUrl,
+      wishlist_item_id: match.wishlist_item_id,
+    };
+  }
+
+  function parseBulkListingsText(rawText, wishlist = []) {
+    const text = String(rawText || "").trim();
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const low = text.toLowerCase();
+
+    let defaultPlatform = "Sonstige";
+    if (low.includes("kleinanzeigen")) defaultPlatform = "Kleinanzeigen";
+    else if (low.includes("ebay.") || low.includes("sofort-kaufen") || low.includes("beobachter")) defaultPlatform = "eBay.de";
+    else if (low.includes("mpb.com") || /\bmpb\b/.test(low)) defaultPlatform = "MPB";
+    else if (low.includes("calumet")) defaultPlatform = "Calumet";
+
+    const items = [];
+    const seen = new Set();
+    let pendingTitle = "";
+    let pendingLocation = "";
+    let pendingSeller = defaultPlatform === "MPB" || defaultPlatform === "Calumet" ? "Händler" : "Privat";
+    let pendingCondition = "Sehr gut";
+    let pendingShutter = null;
+
+    for (const ln of lines) {
+      const lnLow = ln.toLowerCase();
+
+      const locMatch = ln.match(/^(\d{5}\s+[A-ZÄÖÜ][A-Za-zäöüÄÖÜß\s-]{2,35})$/);
+      if (locMatch) {
+        pendingLocation = locMatch[1].trim();
+        continue;
+      }
+      if (/^(?:heute|gestern),\s*\d{1,2}:\d{2}/i.test(ln) || /^\d{2}\.\d{2}\.\d{4}$/.test(ln)) {
+        continue;
+      }
+      if (lnLow === "gewerblich" || lnLow.includes("gewerblicher verkäufer") || lnLow.includes("händler")) {
+        pendingSeller = "Händler";
+        continue;
+      }
+      if (lnLow === "privat" || lnLow.includes("privater verkäufer")) {
+        pendingSeller = "Privat";
+        continue;
+      }
+      if (lnLow.includes("wie neu") || lnLow.includes("neuwertig")) pendingCondition = "Wie neu";
+      else if (lnLow.includes("stark gebraucht")) pendingCondition = "Stark gebraucht";
+      else if (/\bgut\b/.test(lnLow) && !lnLow.includes("sehr gut")) pendingCondition = "Gut";
+      else if (lnLow.includes("sehr gut")) pendingCondition = "Sehr gut";
+
+      const sc = extractShutterCount(ln);
+      if (sc) pendingShutter = sc;
+
+      if (items.length && (lnLow.startsWith("+") || lnLow.includes("versand") || lnLow.includes("kostenloser versand"))) {
+        if (!lnLow.includes("kostenlos") && !lnLow.includes("möglich")) {
+          const sh = extractPriceFromText(ln);
+          if (sh && sh < 80) items[items.length - 1].shipping = sh;
+        }
+        continue;
+      }
+
+      if (!isMonthlyOrShippingPriceLine(ln) && !isBoilerplateLine(ln)) {
+        const price = extractPriceFromText(ln);
+        if (price !== null && price >= 25) {
+          const stripped = ln
+            .replace(/(?:VB\s*)?(?:EUR|€|Euro)?\s*\d{1,3}(?:\.\d{3})*(?:,\d{1,2}|,-)?\s*(?:EUR|€|Euro)?\s*(?:VB)?/gi, "")
+            .replace(/^[\s\-·|]+|[\s\-·|]+$/g, "");
+          const title = (stripped.length >= 8 ? stripped : pendingTitle).slice(0, 140);
+          if (title && title.length >= 6 && /[a-zäöüß]{3,}/i.test(title)) {
+            const dedupeKey = `${title.toLowerCase()}::${price}`;
+            if (!seen.has(dedupeKey)) {
+              seen.add(dedupeKey);
+              const tLow = title.toLowerCase();
+              const isAccessory = BULK_ACCESSORY_EXCLUDES.some((k) => tLow.includes(k));
+              const match = matchWishlistItem(title, wishlist);
+              const excluded_reason = isAccessory ? "Zubehör/Defekt" : match.conflict_reason;
+              items.push({
+                title,
+                platform: defaultPlatform,
+                seller_type: pendingSeller,
+                price,
+                shipping: 0,
+                condition: pendingCondition,
+                shutter_count: pendingShutter || extractShutterCount(title),
+                location: pendingLocation,
+                url: "",
+                wishlist_item_id: match.wishlist_item_id,
+                excluded_reason,
+                preselected: !excluded_reason,
+              });
+            }
+          }
+          pendingTitle = "";
+          pendingLocation = "";
+          pendingCondition = "Sehr gut";
+          pendingShutter = null;
+          pendingSeller = defaultPlatform === "MPB" || defaultPlatform === "Calumet" ? "Händler" : "Privat";
+          continue;
+        }
+      }
+
+      if (!isBoilerplateLine(ln) && !isMonthlyOrShippingPriceLine(ln) && ln.length >= 8 && /[a-zäöüß]{3,}/i.test(ln)) {
+        pendingTitle = ln;
+      }
+    }
+
+    if (items.length >= 2) {
+      return { mode: "bulk", items: items.slice(0, 60) };
+    }
+    return { mode: "single", single: parseListingText(rawText, wishlist) };
   }
 
   function parseEbaySoldText(rawText, minPrice, excludeKeywords = DEFAULT_SOLD_EXCLUDES, limit = 50) {
@@ -1482,7 +1826,66 @@
     }
 
     if (method === "POST" && path === "/api/parse-listing") {
-      return parseListingText(body.text || "");
+      return parseListingText(body.text || "", store.wishlist);
+    }
+
+    if (method === "POST" && path === "/api/parse-listings-smart") {
+      return parseBulkListingsText(body.text || "", store.wishlist);
+    }
+
+    if (method === "POST" && path === "/api/listings/bulk") {
+      const list = Array.isArray(body.items) ? body.items : [];
+      let created = 0;
+      for (const item of list) {
+        const id = nextId();
+        const wish = store.wishlist.find((w) => w.id === num(item.wishlist_item_id));
+        const priceVal = num(item.price);
+        const shipVal = num(item.shipping);
+        const total = priceVal + shipVal;
+        const isAlert = wish && total <= num(wish.target_price) ? 1 : 0;
+        store.listings.unshift({
+          id,
+          watch_id: item.watch_id ? num(item.watch_id) : null,
+          wishlist_item_id: item.wishlist_item_id ? num(item.wishlist_item_id) : null,
+          title: String(item.title || "Angebot").trim(),
+          platform: item.platform || "Kleinanzeigen",
+          seller_type: item.seller_type || (["MPB", "Calumet"].includes(item.platform) ? "Händler" : "Privat"),
+          price: priceVal,
+          shipping: shipVal,
+          condition: item.condition || "Sehr gut",
+          shutter_count: item.shutter_count ? num(item.shutter_count) : null,
+          location: item.location || "",
+          url: item.url || "",
+          status: item.status || "neu",
+          is_alert: isAlert,
+          notes: item.notes || "",
+          first_seen_at: isoNow(),
+          last_seen_at: isoNow(),
+        });
+        store.price_history.push({
+          id: nextId(),
+          listing_id: id,
+          wishlist_item_id: item.wishlist_item_id ? num(item.wishlist_item_id) : null,
+          watch_id: null,
+          price: priceVal,
+          source: item.platform || "Kleinanzeigen",
+          recorded_at: isoNow(),
+        });
+        if (isAlert) {
+          store.alerts.unshift({
+            id: nextId(),
+            type: "new_deal",
+            title: `Zielpreis-Treffer: ${item.title} (${Math.round(total)} €)`,
+            message: `Neues Angebot auf ${item.platform || "Kleinanzeigen"} innerhalb deines Zielpreises.`,
+            related_id: id,
+            is_read: 0,
+            created_at: isoNow(),
+          });
+        }
+        created += 1;
+      }
+      saveStore(store);
+      return { ok: true, count: created };
     }
 
     if (method === "POST" && path === "/api/settings") {

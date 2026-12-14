@@ -1485,6 +1485,114 @@ function openListingModal(id = null, prefill = null) {
   };
 }
 
+function openBulkImportModal(items) {
+  const wishes = state.dashboard?.wishlist || [];
+  const selectedCount = () =>
+    document.querySelectorAll(".bulk-import-cb:checked").length;
+
+  openModal(
+    `${items.length} Suchergebnisse erkannt`,
+    `
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span class="muted">Zubehör, Defekte und falsche Modellvarianten sind automatisch abgewählt.</span>
+        <div class="btn-group">
+          <button type="button" class="btn btn-small btn-ghost" id="btn-bulk-only-clean">Nur passende</button>
+          <button type="button" class="btn btn-small btn-ghost" id="btn-bulk-toggle-all">Alle / Keine</button>
+        </div>
+      </div>
+      <div class="action-list" style="max-height:360px;overflow-y:auto;">
+        ${items
+          .map(
+            (it, idx) => `
+          <div class="action-item" style="padding:10px 12px;${it.preselected ? "" : "opacity:0.55;"}">
+            <div class="action-item-top" style="gap:10px;align-items:center;">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;min-width:0;">
+                <input type="checkbox" class="bulk-import-cb" data-idx="${idx}" ${it.preselected ? "checked" : ""} />
+                <strong>${eur(it.price)}${it.shipping > 0 ? ` (+${eur(it.shipping)})` : ""}</strong>
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.title)}</span>
+              </label>
+              ${
+                it.excluded_reason
+                  ? `<span class="badge badge-danger">${esc(it.excluded_reason)}</span>`
+                  : `<span class="badge badge-muted">${esc(it.platform)}</span>`
+              }
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding-left:24px;">
+              <span class="muted" style="font-size:12.5px;">${esc(it.seller_type)} · ${esc(it.condition)}${it.shutter_count ? ` · ${it.shutter_count.toLocaleString("de-DE")} Ausl.` : ""}${it.location ? ` · ${esc(it.location)}` : ""}</span>
+              <select class="sc-wish-fin bulk-wish-select" data-idx="${idx}">
+                <option value="">(Kein Wunsch-Gear)</option>
+                ${wishes
+                  .map(
+                    (w) => `<option value="${w.id}" ${it.wishlist_item_id === w.id ? "selected" : ""}>${esc(w.name)}</option>`
+                  )
+                  .join("")}
+              </select>
+            </div>
+          </div>`
+          )
+          .join("")}
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="closeModal()">Abbrechen</button>
+        <button type="button" class="btn btn-primary" id="btn-bulk-confirm">${selectedCount()} Angebote übernehmen</button>
+      </div>
+    </div>
+  `
+  );
+
+  const syncBtn = () => {
+    const btn = document.getElementById("btn-bulk-confirm");
+    if (btn) btn.textContent = `${selectedCount()} Angebote übernehmen`;
+  };
+
+  document.querySelectorAll(".bulk-import-cb").forEach((cb) => {
+    cb.onchange = () => {
+      const card = cb.closest(".action-item");
+      if (card) card.style.opacity = cb.checked ? "1" : "0.55";
+      syncBtn();
+    };
+  });
+
+  document.getElementById("btn-bulk-only-clean").onclick = () => {
+    document.querySelectorAll(".bulk-import-cb").forEach((cb) => {
+      const idx = Number(cb.dataset.idx);
+      cb.checked = Boolean(items[idx]?.preselected);
+      const card = cb.closest(".action-item");
+      if (card) card.style.opacity = cb.checked ? "1" : "0.55";
+    });
+    syncBtn();
+  };
+
+  document.getElementById("btn-bulk-toggle-all").onclick = () => {
+    const cbs = [...document.querySelectorAll(".bulk-import-cb")];
+    const allChecked = cbs.every((c) => c.checked);
+    cbs.forEach((cb) => {
+      cb.checked = !allChecked;
+      const card = cb.closest(".action-item");
+      if (card) card.style.opacity = cb.checked ? "1" : "0.55";
+    });
+    syncBtn();
+  };
+
+  document.getElementById("btn-bulk-confirm").onclick = async () => {
+    const wishMap = {};
+    document.querySelectorAll(".bulk-wish-select").forEach((sel) => {
+      wishMap[Number(sel.dataset.idx)] = sel.value ? Number(sel.value) : null;
+    });
+    const chosen = [...document.querySelectorAll(".bulk-import-cb:checked")].map((cb) => {
+      const idx = Number(cb.dataset.idx);
+      return { ...items[idx], wishlist_item_id: wishMap[idx] ?? items[idx].wishlist_item_id ?? null };
+    });
+    if (!chosen.length) return toast("Bitte mindestens ein Angebot auswählen.");
+    await api("/api/listings/bulk", { method: "POST", body: JSON.stringify({ items: chosen }) });
+    document.getElementById("quick-paste-input").value = "";
+    closeModal();
+    toast(`${chosen.length} Angebote übernommen und bewertet!`);
+    await loadDashboard();
+  };
+}
+
 function openAlertsModal() {
   const alerts = state.dashboard.alerts || [];
   openModal(
@@ -1774,18 +1882,34 @@ function initEvents() {
     };
   }
 
-  // Quick paste
-  document.getElementById("btn-quick-parse").onclick = async () => {
-    const raw = document.getElementById("quick-paste-input").value.trim();
-    if (!raw) return toast("Bitte zuerst Text oder URL einfügen.");
-    const parsed = await api("/api/parse-listing", {
+  // Quick paste (Cmd+A -> Cmd+V smart single & bulk import)
+  const runQuickImport = async (rawText) => {
+    const raw = String(rawText || "").trim();
+    if (!raw) return toast("Bitte zuerst Text oder Suchergebnisse einfügen.");
+    const res = await api("/api/parse-listings-smart", {
       method: "POST",
       body: JSON.stringify({ text: raw }),
     });
-    if (state.dashboard.wishlist.length === 1) {
+    if (res.mode === "bulk" && Array.isArray(res.items) && res.items.length) {
+      openBulkImportModal(res.items);
+      return;
+    }
+    const parsed = res.single || {};
+    if (!parsed.wishlist_item_id && state.dashboard.wishlist.length === 1) {
       parsed.wishlist_item_id = state.dashboard.wishlist[0].id;
     }
     openListingModal(null, parsed);
+  };
+
+  document.getElementById("btn-quick-parse").onclick = async () => {
+    await runQuickImport(document.getElementById("quick-paste-input").value);
+  };
+
+  document.getElementById("quick-paste-input").onpaste = (e) => {
+    const pasted = e.clipboardData ? e.clipboardData.getData("text") : "";
+    if (pasted && (pasted.includes("\n") || pasted.length >= 60)) {
+      setTimeout(() => runQuickImport(document.getElementById("quick-paste-input").value), 40);
+    }
   };
 
   // Monitor filters & actions
