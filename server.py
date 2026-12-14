@@ -315,14 +315,9 @@ def make_handler(state: GearRadarState):
                     conn = state.conn()
                     try:
                         import_state(conn, body)
-                        exported = _export_state_dict(conn)
                     finally:
                         conn.close()
-                if state.sync_github:
-                    pushed, err = _sync_save_to_github(exported, "Sync GearRadar backup on local import")
-                    self._send_json({"ok": True, "github_pushed": pushed, "github_error": err})
-                else:
-                    self._send_json({"ok": True, "github_pushed": False})
+                self._send_json({"ok": True})
                 return
 
             if path == "/api/github/push":

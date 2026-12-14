@@ -190,9 +190,10 @@
           </div>
           <div class="stack-actions">
             <button class="btn btn-primary" id="btn-push-github">☁️ Stand auf GitHub speichern &amp; Preise prüfen</button>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <input type="password" id="github-token-input" placeholder="GitHub-Token (PAT) für Auto-Upload auf GitHub Pages" style="flex:1;" />
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input type="password" id="github-token-input" placeholder="GitHub-Token (PAT) für Auto-Upload auf GitHub Pages" style="flex:1;min-width:220px;" />
               <button type="button" class="btn btn-secondary" id="btn-save-github-token">Token speichern</button>
+              <a class="btn btn-ghost" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Token erstellen ↗</a>
             </div>
             <button class="btn btn-secondary" id="btn-export-json">⬇️ Backup als JSON herunterladen</button>
             <button class="btn btn-secondary" id="btn-import-json">⬆️ Backup aus JSON-Datei importieren</button>

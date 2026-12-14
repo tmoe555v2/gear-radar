@@ -1628,32 +1628,23 @@ function initEvents() {
   };
   document.getElementById("btn-push-github").onclick = async () => {
     try {
+      const exported = await api("/api/export");
+      const ok = await pushBackupToGitHub(exported, "Update GearRadar save state via web app", true);
+      if (ok) {
+        toast("Auf GitHub gespeichert — Preise werden in ~30 s automatisch aktualisiert.");
+        pollPriceCacheRefresh();
+        return;
+      }
       if (!state.useLocalEngine) {
         const res = await api("/api/github/push", { method: "POST", body: "{}" });
         if (res.github_pushed) {
           toast("Auf GitHub gespeichert — Preise werden in ~30 s neu berechnet.");
-          return;
         }
-      }
-      const exported = await api("/api/export");
-      const ok = await pushBackupToGitHub(exported, "Update GearRadar save state via web app", true);
-      if (ok) {
-        toast("Auf GitHub gespeichert — Preise werden in ~30 s neu berechnet.");
       }
     } catch (err) {
       toast(`GitHub-Upload fehlgeschlagen: ${err.message}`);
     }
   };
-}
-
-function encodeBackupHash(data) {
-  const bytes = new TextEncoder().encode(JSON.stringify(data));
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function decodeBackupHash(token) {
@@ -1725,32 +1716,55 @@ async function pushBackupToGitHub(data, commitMessage = "Sync GearRadar backup",
     throw new Error(errBody.message || `GitHub HTTP ${putRes.status}`);
   }
   window.GearRadarDefaultSave = data;
+  await api("/api/import", { method: "POST", body: JSON.stringify(data) });
   return true;
+}
+
+let activeCachePollTimer = null;
+function pollPriceCacheRefresh() {
+  if (activeCachePollTimer) clearInterval(activeCachePollTimer);
+  const prevSellAt = window.GearRadarTradeinCache?.updated_at || "";
+  const prevBuyAt = window.GearRadarBuyCache?.updated_at || "";
+  let attempts = 0;
+  activeCachePollTimer = setInterval(async () => {
+    attempts += 1;
+    if (attempts > 15) {
+      clearInterval(activeCachePollTimer);
+      activeCachePollTimer = null;
+      return;
+    }
+    try {
+      await loadStaticCaches();
+      const nextSellAt = window.GearRadarTradeinCache?.updated_at || "";
+      const nextBuyAt = window.GearRadarBuyCache?.updated_at || "";
+      if ((nextSellAt && nextSellAt !== prevSellAt) || (nextBuyAt && nextBuyAt !== prevBuyAt)) {
+        clearInterval(activeCachePollTimer);
+        activeCachePollTimer = null;
+        await loadDashboard();
+        toast("Online-Preise von GitHub aktualisiert!");
+      }
+    } catch (_) {}
+  }, 6000);
 }
 
 async function importJsonPayload(data, successMessage = "Backup erfolgreich importiert!") {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error("Backup muss ein JSON-Objekt sein.");
   }
-  const res = await api("/api/import", { method: "POST", body: JSON.stringify(data) });
+  await api("/api/import", { method: "POST", body: JSON.stringify(data) });
   state.sim.monthly_savings = null;
   await loadDashboard();
-  if (res && res.github_pushed) {
-    toast("Importiert & automatisch auf GitHub geladen — Preise werden in ~30 s aktualisiert!");
-    return;
-  }
   try {
     const exported = await api("/api/export");
     const pushed = await pushBackupToGitHub(exported, "Sync GearRadar backup on JSON import", false);
     if (pushed) {
-      toast("Importiert & auf GitHub gespeichert — Preise werden in ~30 s aktualisiert!");
-    } else if (res && res.github_error) {
-      toast(`${successMessage} (GitHub-Sync: ${res.github_error})`);
+      toast("Importiert & auf GitHub geladen — Preise aktualisieren sich gleich automatisch.");
+      pollPriceCacheRefresh();
     } else {
-      toast(successMessage);
+      toast(`${successMessage} Für Auto-Upload auf GitHub einmalig unter Einstellungen dein GitHub-Token speichern.`);
     }
   } catch (err) {
-    toast(`${successMessage} (GitHub-Sync fehlgeschlagen: ${err.message})`);
+    toast(`${successMessage} (GitHub-Upload fehlgeschlagen: ${err.message})`);
   }
 }
 
