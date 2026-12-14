@@ -1,5 +1,5 @@
 {
-  "exported_at": "2026-12-14T15:22:04",
+  "exported_at": "2026-12-14T18:10:05",
   "settings": {
     "current_budget": 300,
     "monthly_savings": 100,
@@ -153,7 +153,25 @@
       "brand": "",
       "category": "Objektiv",
       "priority": 1,
-      "target_price": 1000,
+      "target_price": 1100,
+      "market_avg_price": 0,
+      "new_price": 1345,
+      "preferred_condition": "Sehr gut",
+      "max_shutter_count": null,
+      "financing_months": 0,
+      "dealer_price": 0,
+      "linked_inventory_ids": [],
+      "status": "aktiv",
+      "notes": "",
+      "created_at": "2026-12-14T15:12:24"
+    },
+    {
+      "id": 1009,
+      "name": "SONY Alpha 7 III",
+      "brand": "",
+      "category": "Kamera",
+      "priority": 2,
+      "target_price": 500,
       "market_avg_price": 0,
       "new_price": 0,
       "preferred_condition": "Sehr gut",
@@ -163,10 +181,24 @@
       "linked_inventory_ids": [],
       "status": "aktiv",
       "notes": "",
-      "created_at": "2026-12-14T15:12:24"
+      "created_at": "2026-12-14T18:08:36"
     }
   ],
   "watches": [
+    {
+      "id": 1010,
+      "wishlist_item_id": 1009,
+      "query": "SONY Alpha 7 III",
+      "platform": "Alle",
+      "feed_url": "",
+      "max_price": 525,
+      "min_price": 250,
+      "exclude_keywords": "defekt, bastler, ovp, karton",
+      "active": 1,
+      "last_status": "neu",
+      "last_message": "Suchprofil bereit (1-Klick-Links nutzen)",
+      "created_at": "2026-12-14T18:08:36"
+    },
     {
       "id": 1007,
       "wishlist_item_id": 1006,
