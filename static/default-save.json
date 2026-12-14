@@ -1,14 +1,14 @@
 {
-  "exported_at": "2026-12-13T20:00:18",
+  "exported_at": "2026-12-14T14:04:47",
   "settings": {
     "current_budget": 0,
     "monthly_savings": 100,
     "safety_buffer": 0,
-    "private_fee_pct": 4,
-    "private_price_realization": 0.93,
     "warranty_risk_premium_pct": 10,
     "monitor_interval_min": 30,
-    "is_demo": false
+    "is_demo": false,
+    "private_fee_pct": 4,
+    "private_price_realization": 0.93
   },
   "inventory": [
     {
@@ -84,7 +84,7 @@
       "new_price": 0,
       "preferred_condition": "Sehr gut",
       "max_shutter_count": null,
-      "linked_inventory_ids": "[]",
+      "linked_inventory_ids": [],
       "status": "aktiv",
       "purchased_price": null,
       "purchased_at": null,
@@ -102,15 +102,79 @@
       "new_price": 0,
       "preferred_condition": "Sehr gut",
       "max_shutter_count": null,
-      "linked_inventory_ids": "[]",
+      "linked_inventory_ids": [],
       "status": "aktiv",
       "purchased_price": null,
       "purchased_at": null,
       "notes": "",
       "created_at": "2026-12-13T14:22:01"
+    },
+    {
+      "id": 1001,
+      "name": "Sony XLR Adapter XLRA4",
+      "brand": "",
+      "category": "Audio",
+      "priority": 1,
+      "target_price": 600,
+      "market_avg_price": 0,
+      "new_price": 700,
+      "preferred_condition": "Sehr gut",
+      "max_shutter_count": null,
+      "linked_inventory_ids": [],
+      "status": "aktiv",
+      "notes": "",
+      "created_at": "2026-12-14T13:17:52",
+      "financing_months": 0,
+      "dealer_price": 0
+    },
+    {
+      "id": 1003,
+      "name": "Audio-Technica AT875R",
+      "brand": "",
+      "category": "Audio",
+      "priority": 1,
+      "target_price": 150,
+      "market_avg_price": 0,
+      "new_price": 0,
+      "preferred_condition": "Sehr gut",
+      "max_shutter_count": null,
+      "financing_months": 0,
+      "dealer_price": 0,
+      "linked_inventory_ids": [],
+      "status": "aktiv",
+      "notes": "",
+      "created_at": "2026-12-14T13:38:40"
     }
   ],
   "watches": [
+    {
+      "id": 1004,
+      "wishlist_item_id": 1003,
+      "query": "Audio-Technica AT875R",
+      "platform": "Alle",
+      "feed_url": "",
+      "max_price": 157.5,
+      "min_price": 75,
+      "exclude_keywords": "defekt, bastler, ovp, karton",
+      "active": 1,
+      "last_status": "neu",
+      "last_message": "Suchprofil bereit (1-Klick-Links nutzen)",
+      "created_at": "2026-12-14T13:38:40"
+    },
+    {
+      "id": 1002,
+      "wishlist_item_id": 1001,
+      "query": "Sony XLR Adapter XLRA4.CE7",
+      "platform": "Alle",
+      "feed_url": "",
+      "max_price": 630,
+      "min_price": 300,
+      "exclude_keywords": "defekt, bastler, ovp, karton",
+      "active": 1,
+      "last_status": "neu",
+      "last_message": "Suchprofil bereit (1-Klick-Links nutzen)",
+      "created_at": "2026-12-14T13:17:52"
+    },
     {
       "id": 5,
       "wishlist_item_id": 5,
