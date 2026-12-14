@@ -1,33 +1,20 @@
-# GearRadar — Kamera-Gear Kauf- & Verkaufs-Entscheider
+# GearRadar
 
-Lokale Web-App zur Planung von Kamera-Upgrades, Verwaltung von Bestandsverkäufen, Überwachung des Gebrauchtmarkts und Analyse von Kauf-/Verkaufsentscheidungen.
+Statische GitHub-Pages-Web-App zur Planung von Kamera-Upgrades, Verwaltung von Bestandsverkäufen, Online-Preisabruf und Kauf-/Finanzierungsentscheidungen.
 
-## Starten
-
-Voraussetzung: Python 3.9+ (keine externen Pakete erforderlich, reine Python-Standardbibliothek + SQLite).
-
-```bash
-cd /Users/tim/.gemini/antigravity/scratch/gear-radar
-python3 server.py
-```
-
-Danach im Browser öffnen: **http://127.0.0.1:8765**
-
-Optional kann ein anderer Port per Umgebungsvariable gewählt werden:
-
-```bash
-GEARRADAR_PORT=8080 python3 server.py
-```
+**Live:** https://tmoe555v2.github.io/gear-radar/
 
 ## Funktionen
 
-- **Übersicht & Analyse**: Freies Budget, Verkaufs-Pipeline, 12-Monats-Cashflow-Chart mit Kauf-Meilensteinen, „Was-wäre-wenn“-Simulator (Sparrate, Preisnachlass, Sofort-Ankauf) und priorisierter Aktionsplan.
-- **Wunschliste & Timeline**: Berechnet für jedes Wunsch-Gear drei Szenarien (*Ohne Verkäufe*, *Mit verknüpftem Verkauf*, *In Prioritäts-Reihenfolge*) sowie optimale Verkaufskombinationen zum sofortigen Freischalten.
-- **Mein Bestand (Verkauf)**: Vergleicht den Privatverkauf mit dem Händler-Ankauf (MPB/Calumet/Rebuy), bewertet Wertverlust bei Warten und bucht Verkäufe optional direkt aufs Budget.
-- **Markt-Monitor & Preis-Radar**: Suchprofile mit 1-Klick-Suchlinks (Kleinanzeigen, MPB DE, eBay.de Gebraucht & Verkauft, Calumet, DSLR-Forum), optionaler RSS/Atom/JSON-Feed-Überwachung, Quick-Import-Parser für Inseratstexte, Preisverlaufs-Chart und Deal-Score (0–100) inkl. Gewährleistungs-Risikoabgleich.
+- **Übersicht & Simulator**: Freies Budget, Verkaufs-Pipeline, „Was-wäre-wenn“-Simulator (Sparrate, Privatpreis-Abweichung, Sofort-Ankauf), nächste Schritte, Saison-Timing und Top-Angebote.
+- **Wunschliste**: Kaufzeitpunkte (*Nur Sparrate*, *Mit Verkauf*, *In Reihenfolge*), Gegenfinanzierung durch Bestands-Artikel, automatischer **Calumet Gebraucht/Neu + Rebuy**-Preisabruf sowie direkter **0%-Finanzierung vs. eBay-Direktkauf**-Vergleich.
+- **Mein Bestand (Verkauf)**: Privatverkauf (inkl. optionalem eBay-Verkauft-Durchschnitt) vs. automatischer **Rebuy**-Ankaufspreis (oder Zustand-Schätzung als Fallback).
+- **Markt-Monitor**: Suchprofile mit 1-Klick-Links, Quick-Import-Parser für Inseratstexte, Preisverlauf und Deal-Score (0–100) inkl. Garantie-Risikoaufschlag.
+- **GitHub-Sync & automatische Preisaktualisierung**: JSON-Backups lassen sich mit einem hinterlegten GitHub-Token direkt aus der Web-App in `static/default-save.json` speichern. Die GitHub Action ([pages.yml](.github/workflows/pages.yml)) aktualisiert [tradein-prices.json](static/tradein-prices.json) und [buy-prices.json](static/buy-prices.json) täglich (`06:00 UTC`) sowie bei jedem Push.
 
-## Tests ausführen
+## Tests & Preis-Update lokal
 
 ```bash
 python3 -m unittest discover -s tests -v
+python3 scripts/update_tradein_prices.py --best-effort
 ```

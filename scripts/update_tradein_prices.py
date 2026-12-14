@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -16,7 +15,6 @@ sys.path.insert(0, str(ROOT))
 from monitor import fetch_buy_market_prices, fetch_rebuy_tradein  # noqa: E402
 
 DEFAULT_SAVE_PATH = ROOT / "static" / "default-save.json"
-DEFAULT_DB_PATH = ROOT / "data" / "gearradar.db"
 TRADEIN_OUT_PATH = ROOT / "static" / "tradein-prices.json"
 BUY_OUT_PATH = ROOT / "static" / "buy-prices.json"
 
@@ -39,22 +37,6 @@ def collect_names() -> tuple[list[str], list[str]]:
             name = str(row.get("name") or "").strip()
             if name:
                 wish_seen.setdefault(normalize_key(name), name)
-
-    if DEFAULT_DB_PATH.exists():
-        conn = sqlite3.connect(str(DEFAULT_DB_PATH))
-        try:
-            for (name,) in conn.execute("SELECT name FROM inventory_items").fetchall():
-                clean = str(name or "").strip()
-                if clean:
-                    inv_seen.setdefault(normalize_key(clean), clean)
-            for (name,) in conn.execute("SELECT name FROM wishlist_items").fetchall():
-                clean = str(name or "").strip()
-                if clean:
-                    wish_seen.setdefault(normalize_key(clean), clean)
-        except sqlite3.Error:
-            pass
-        finally:
-            conn.close()
 
     return list(inv_seen.values()), list(wish_seen.values())
 

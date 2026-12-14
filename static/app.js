@@ -3,7 +3,6 @@
 const state = {
   dashboard: null,
   activeTab: "dashboard",
-  useLocalEngine: null,
   sim: {
     monthly_savings: null,
     private_discount_pct: 0,
@@ -46,39 +45,8 @@ function toast(msg) {
   setTimeout(() => el.remove(), 3600);
 }
 
-async function detectBackendMode() {
-  if (state.useLocalEngine !== null) return state.useLocalEngine;
-  if (window.location.hostname.endsWith("github.io") || window.location.protocol === "file:") {
-    state.useLocalEngine = true;
-    return true;
-  }
-  try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 700);
-    const res = await fetch("./api/health", { signal: ctrl.signal });
-    clearTimeout(t);
-    state.useLocalEngine = !res.ok;
-  } catch (_) {
-    state.useLocalEngine = true;
-  }
-  return state.useLocalEngine;
-}
-
 async function api(url, options = {}) {
-  const isLocal = await detectBackendMode();
-  if (isLocal && typeof window.GearRadarLocalApi === "function") {
-    return window.GearRadarLocalApi(url, options);
-  }
-  const relUrl = url.startsWith("/") ? `.${url}` : url;
-  const res = await fetch(relUrl, {
-    headers: { "Content-Type": "application/json" },
-    ...options,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
-  }
-  return data;
+  return window.GearRadarLocalApi(url, options);
 }
 
 function switchTab(tabId) {
@@ -1633,13 +1601,6 @@ function initEvents() {
       if (ok) {
         toast("Auf GitHub gespeichert — Preise werden in ~30 s automatisch aktualisiert.");
         pollPriceCacheRefresh();
-        return;
-      }
-      if (!state.useLocalEngine) {
-        const res = await api("/api/github/push", { method: "POST", body: "{}" });
-        if (res.github_pushed) {
-          toast("Auf GitHub gespeichert — Preise werden in ~30 s neu berechnet.");
-        }
       }
     } catch (err) {
       toast(`GitHub-Upload fehlgeschlagen: ${err.message}`);

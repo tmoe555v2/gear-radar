@@ -4,12 +4,8 @@ from __future__ import annotations
 
 import json
 import sys
-import tempfile
-import threading
 import unittest
-import urllib.request
 from datetime import datetime
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,7 +20,6 @@ from analysis import (  # noqa: E402
     lookup_scraped_tradein,
     run_full_analysis,
 )
-from db import clear_all_data, get_connection, get_settings, init_db  # noqa: E402
 from monitor import (  # noqa: E402
     build_platform_links,
     extract_calumet_items,
@@ -35,9 +30,7 @@ from monitor import (  # noqa: E402
     parse_ebay_sold_text,
     parse_feed_payload,
     parse_listing_text,
-    record_listing_and_alert,
 )
-from server import GearRadarState, make_handler  # noqa: E402
 
 
 class TestAnalysisEngine(unittest.TestCase):
@@ -248,45 +241,6 @@ class TestMonitorAndParser(unittest.TestCase):
         self.assertTrue(any("kleinanzeigen.de" in l["url"] for l in links))
         self.assertTrue(any("mpb.com" in l["url"] for l in links))
 
-    def test_record_listing_emits_price_drop_alert(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            db_path = Path(tmp) / "test.db"
-            init_db(db_path, seed_demo=False)
-            conn = get_connection(db_path)
-            try:
-                conn.execute(
-                    "INSERT INTO wishlist_items (name, target_price, market_avg_price, created_at) VALUES ('A7 IV', 1600, 1750, '2026-12-01')"
-                )
-                wish_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-                lid, created = record_listing_and_alert(
-                    conn,
-                    {
-                        "wishlist_item_id": wish_id,
-                        "title": "Sony A7 IV",
-                        "platform": "Kleinanzeigen",
-                        "price": 1650.0,
-                        "external_id": "ext-1",
-                    },
-                )
-                self.assertTrue(created)
-                # Now price drops to 1550 (triggers price_drop alert)
-                lid2, created2 = record_listing_and_alert(
-                    conn,
-                    {
-                        "wishlist_item_id": wish_id,
-                        "title": "Sony A7 IV",
-                        "platform": "Kleinanzeigen",
-                        "price": 1550.0,
-                        "external_id": "ext-1",
-                    },
-                )
-                self.assertEqual(lid, lid2)
-                self.assertFalse(created2)
-                alerts = conn.execute("SELECT * FROM alerts").fetchall()
-                self.assertTrue(any(a["type"] == "price_drop" for a in alerts))
-            finally:
-                conn.close()
-
     def test_parse_ebay_sold_text(self) -> None:
         pasted = """
         Verkauft  10. Dez. 2026
@@ -309,185 +263,7 @@ class TestMonitorAndParser(unittest.TestCase):
         self.assertEqual(parsed_text[1]["shipping"], 0.0)
 
 
-class TestHTTPAPI(unittest.TestCase):
-    def test_api_dashboard_and_crud(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            db_path = Path(tmp) / "api.db"
-            state = GearRadarState(db_path=db_path)
-            server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
-            port = server.server_address[1]
-            t = threading.Thread(target=server.serve_forever, daemon=True)
-            t.start()
-            try:
-                base = f"http://127.0.0.1:{port}"
-                with urllib.request.urlopen(f"{base}/api/dashboard") as resp:
-                    dash = json.loads(resp.read().decode("utf-8"))
-                self.assertIn("budget", dash)
-                self.assertGreater(len(dash["inventory"]), 0)
-                self.assertGreater(len(dash["wishlist"]), 0)
-
-                # Test parse-listing endpoint
-                req = urllib.request.Request(
-                    f"{base}/api/parse-listing",
-                    data=json.dumps({"text": "Tamron 28-75 G2 Sony 590 € Wie neu"}).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req) as resp:
-                    parsed = json.loads(resp.read().decode("utf-8"))
-                self.assertEqual(parsed["price"], 590.0)
-
-                # Test clear demo
-                req_clear = urllib.request.Request(
-                    f"{base}/api/demo/clear", data=b"{}", headers={"Content-Type": "application/json"}, method="POST"
-                )
-                with urllib.request.urlopen(req_clear) as resp:
-                    self.assertEqual(resp.status, 200)
-
-                with urllib.request.urlopen(f"{base}/api/dashboard") as resp:
-                    dash_empty = json.loads(resp.read().decode("utf-8"))
-                self.assertEqual(len(dash_empty["inventory"]), 0)
-                self.assertFalse(dash_empty["settings"]["is_demo"])
-
-                # Test creating and updating wishlist item without market_avg_price
-                req_w = urllib.request.Request(
-                    f"{base}/api/wishlist",
-                    data=json.dumps({
-                        "name": "Fujifilm X-T5",
-                        "target_price": 1300,
-                        "market_avg_price": "",
-                    }).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req_w) as resp:
-                    wid = json.loads(resp.read().decode("utf-8"))["id"]
-
-                # Add two listings for X-T5 (1400 and 1500 -> mean 1450)
-                for p in (1400, 1500):
-                    req_l = urllib.request.Request(
-                        f"{base}/api/listings",
-                        data=json.dumps({
-                            "wishlist_item_id": wid,
-                            "title": f"Fuji X-T5 {p}",
-                            "price": p,
-                        }).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                        method="POST",
-                    )
-                    with urllib.request.urlopen(req_l) as resp:
-                        self.assertEqual(resp.status, 201)
-
-                with urllib.request.urlopen(f"{base}/api/dashboard") as resp:
-                    dash_auto = json.loads(resp.read().decode("utf-8"))
-                w_item = dash_auto["wishlist"][0]
-                self.assertTrue(w_item["market_avg_is_auto"])
-                self.assertEqual(w_item["manual_market_avg_price"], 0.0)
-                self.assertEqual(w_item["market_avg_price"], 1450.0)
-
-                # Clear manual override via PUT with empty market_avg_price
-                req_put = urllib.request.Request(
-                    f"{base}/api/wishlist/{wid}",
-                    data=json.dumps({"name": "Fujifilm X-T5", "target_price": 1280, "market_avg_price": ""}).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="PUT",
-                )
-                with urllib.request.urlopen(req_put) as resp:
-                    self.assertEqual(resp.status, 200)
-
-                # Test inventory auto trade-in by condition (create & edit without estimated_tradein_price)
-                est_mint = estimate_tradein_for_condition(1000.0, "Wie neu", "Objektiv")["best_price"]
-                est_good = estimate_tradein_for_condition(1000.0, "Gut", "Objektiv")["best_price"]
-                self.assertGreater(est_mint, est_good)
-
-                req_inv = urllib.request.Request(
-                    f"{base}/api/inventory",
-                    data=json.dumps({
-                        "name": "Sony 24-105mm f/4 G",
-                        "category": "Objektiv",
-                        "condition": "Wie neu",
-                        "estimated_private_price": 800,
-                        "estimated_tradein_price": "",
-                    }).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req_inv) as resp:
-                    iid = json.loads(resp.read().decode("utf-8"))["id"]
-
-                with urllib.request.urlopen(f"{base}/api/dashboard") as resp:
-                    dash_inv = json.loads(resp.read().decode("utf-8"))
-                inv_item = dash_inv["inventory"][0]
-                self.assertTrue(inv_item["tradein_is_auto"])
-                self.assertEqual(inv_item["manual_tradein_price"], 0.0)
-                self.assertGreater(inv_item["tradein_net"], 600.0)
-                self.assertGreater(len(inv_item["tradein_links"]), 0)
-
-                # Edit condition to Gut -> auto trade-in recalculates lower
-                req_inv_put = urllib.request.Request(
-                    f"{base}/api/inventory/{iid}",
-                    data=json.dumps({
-                        "condition": "Gut",
-                        "estimated_tradein_price": "",
-                    }).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="PUT",
-                )
-                with urllib.request.urlopen(req_inv_put) as resp:
-                    self.assertEqual(resp.status, 200)
-
-                with urllib.request.urlopen(f"{base}/api/dashboard") as resp:
-                    dash_inv2 = json.loads(resp.read().decode("utf-8"))
-                self.assertLess(dash_inv2["inventory"][0]["tradein_net"], inv_item["tradein_net"])
-
-                # Test eBay Sold import driving inventory private + trade-in price when left blank
-                req_inv_blank = urllib.request.Request(
-                    f"{base}/api/inventory",
-                    data=json.dumps({
-                        "name": "Sigma 35mm 1.4",
-                        "category": "Objektiv",
-                        "condition": "Sehr gut",
-                        "estimated_private_price": "",
-                        "estimated_tradein_price": "",
-                    }).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req_inv_blank) as resp:
-                    iid_blank = json.loads(resp.read().decode("utf-8"))["id"]
-
-                # Test 55 items -> capped to 50 and mean used as average selling price
-                bulk_lines = "\n".join(
-                    [f"Sigma 35mm 1.4 Art {500 + (i % 3) * 30} €" for i in range(55)]
-                )
-                req_sold = urllib.request.Request(
-                    f"{base}/api/ebay-sold/import",
-                    data=json.dumps({
-                        "target_type": "inventory",
-                        "target_id": iid_blank,
-                        "query": "Sigma 35mm 1.4",
-                        "text": "Sigma 35mm 1.4 Art 500 €\nSigma 35mm 1.4 DG DN 560 €\nSigma 35mm 1.4 Defekt 100 €",
-                        "min_price": 200,
-                    }).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req_sold) as resp:
-                    sold_res = json.loads(resp.read().decode("utf-8"))
-                self.assertEqual(sold_res["count"], 2)
-                self.assertEqual(sold_res["stats"]["mean"], 530.0)
-                self.assertEqual(len(parse_ebay_sold_text(bulk_lines, min_price=200)), 50)
-
-                with urllib.request.urlopen(f"{base}/api/dashboard") as resp:
-                    dash_sold = json.loads(resp.read().decode("utf-8"))
-                auto_inv = next(x for x in dash_sold["inventory"] if x["id"] == iid_blank)
-                self.assertTrue(auto_inv["private_is_auto"])
-                self.assertEqual(auto_inv["private_net"], 530.0)
-                self.assertGreater(auto_inv["tradein_net"], 300.0)
-            finally:
-                server.shutdown()
-                server.server_close()
-
+class TestMarketScrapersAndAnalysis(unittest.TestCase):
     def test_rebuy_extraction_matching_and_scraped_tradein_lookup(self) -> None:
         sample_html = (
             'window.__DATA__ = {"searchResponse":{"products":{"docs":['

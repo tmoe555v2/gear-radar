@@ -1601,7 +1601,7 @@
       return {
         ok: true,
         checked: store.watches.length,
-        message: "Auf GitHub Pages bitte 1-Klick-Suchlinks oder Quick-Import nutzen (Feed-Abruf erfordert lokalen Python-Server).",
+        message: "Bitte 1-Klick-Suchlinks oder Quick-Import nutzen.",
       };
     }
 
