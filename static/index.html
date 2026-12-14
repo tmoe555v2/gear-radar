@@ -189,6 +189,11 @@
             <h2>Daten &amp; Backup</h2>
           </div>
           <div class="stack-actions">
+            <button class="btn btn-primary" id="btn-push-github">☁️ Stand auf GitHub speichern &amp; Preise prüfen</button>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input type="password" id="github-token-input" placeholder="GitHub-Token (PAT) für Auto-Upload beim Import" style="flex:1;" />
+              <button type="button" class="btn btn-secondary" id="btn-save-github-token">Token speichern</button>
+            </div>
             <button class="btn btn-secondary" id="btn-export-json">⬇️ Backup als JSON herunterladen</button>
             <button class="btn btn-secondary" id="btn-import-json">⬆️ Backup aus JSON-Datei importieren</button>
             <button class="btn btn-secondary" id="btn-import-json-text">📋 JSON-Text direkt einfügen</button>

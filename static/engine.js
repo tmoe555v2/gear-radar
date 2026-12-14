@@ -270,7 +270,7 @@
     alerts: [],
   };
 
-  function buildStoreFromPayload(payload) {
+  function buildStoreFromPayload(payload, markSynced = false) {
     const src = payload && typeof payload === "object" ? payload : {};
     const allIds = [];
     for (const arr of [src.inventory, src.wishlist, src.watches, src.listings, src.sold_comps, src.price_history, src.alerts]) {
@@ -283,6 +283,8 @@
     const maxId = allIds.length ? Math.max(...allIds) : 100;
     return {
       nextId: Math.max(1000, maxId + 1),
+      exported_at: src.exported_at || "",
+      local_modified_at: markSynced ? "" : isoNow(),
       settings: { ...DEFAULT_SETTINGS, ...(src.settings || {}), is_demo: false },
       inventory: JSON.parse(JSON.stringify(Array.isArray(src.inventory) ? src.inventory : [])),
       wishlist: (Array.isArray(src.wishlist) ? src.wishlist : []).map((w) => ({
@@ -303,10 +305,16 @@
   }
 
   function createDemoStore() {
-    return buildStoreFromPayload(INTEGRATED_SAVE_STATE);
+    const src = global.GearRadarDefaultSave && typeof global.GearRadarDefaultSave === "object"
+      ? global.GearRadarDefaultSave
+      : INTEGRATED_SAVE_STATE;
+    return buildStoreFromPayload(src, true);
   }
 
   function loadStore() {
+    const remoteSave = global.GearRadarDefaultSave && typeof global.GearRadarDefaultSave === "object"
+      ? global.GearRadarDefaultSave
+      : null;
     try {
       const raw = global.localStorage.getItem(STORAGE_KEY);
       if (raw) {
@@ -315,19 +323,33 @@
           // Upgrade untouched legacy demo state automatically to the integrated savegame.
           if (parsed.settings && parsed.settings.is_demo === true) {
             const migrated = createDemoStore();
-            saveStore(migrated);
+            saveStore(migrated, false);
             return migrated;
+          }
+          // Sync newer GitHub default-save.json automatically if there are no unsynced local edits.
+          if (
+            remoteSave &&
+            remoteSave.exported_at &&
+            !parsed.local_modified_at &&
+            String(remoteSave.exported_at) > String(parsed.exported_at || "")
+          ) {
+            const synced = buildStoreFromPayload(remoteSave, true);
+            saveStore(synced, false);
+            return synced;
           }
           return parsed;
         }
       }
     } catch (_) {}
     const saveState = createDemoStore();
-    saveStore(saveState);
+    saveStore(saveState, false);
     return saveState;
   }
 
-  function saveStore(store) {
+  function saveStore(store, isMutation = true) {
+    if (isMutation && store && typeof store === "object") {
+      store.local_modified_at = isoNow();
+    }
     global.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
   }
 
@@ -1454,8 +1476,8 @@
     }
 
     if (method === "POST" && path === "/api/import") {
-      const imported = buildStoreFromPayload(body);
-      saveStore(imported);
+      const imported = buildStoreFromPayload(body, true);
+      saveStore(imported, false);
       return { ok: true };
     }
 
@@ -1484,7 +1506,7 @@
 
     if (method === "POST" && path === "/api/demo/reset") {
       const demo = createDemoStore();
-      saveStore(demo);
+      saveStore(demo, false);
       return { ok: true };
     }
 

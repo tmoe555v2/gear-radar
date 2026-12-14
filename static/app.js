@@ -1639,6 +1639,39 @@ function initEvents() {
       }
     };
   };
+  const tokenInput = document.getElementById("github-token-input");
+  const updateTokenField = () => {
+    const hasTok = Boolean(localStorage.getItem(GITHUB_TOKEN_KEY));
+    if (tokenInput) {
+      tokenInput.value = "";
+      tokenInput.placeholder = hasTok
+        ? "✓ GitHub-Token gespeichert (neu eingeben zum Ändern, leer lassen zum Löschen)"
+        : "GitHub-Token (PAT) für Auto-Upload beim Import";
+    }
+  };
+  updateTokenField();
+  document.getElementById("btn-save-github-token").onclick = () => {
+    const val = (tokenInput?.value || "").trim();
+    if (val) {
+      localStorage.setItem(GITHUB_TOKEN_KEY, val);
+      toast("GitHub-Token lokal im Browser gespeichert.");
+    } else {
+      localStorage.removeItem(GITHUB_TOKEN_KEY);
+      toast("GitHub-Token entfernt.");
+    }
+    updateTokenField();
+  };
+  document.getElementById("btn-push-github").onclick = async () => {
+    try {
+      const exported = await api("/api/export");
+      const ok = await pushBackupToGitHub(exported, "Update GearRadar save state via web app", true);
+      if (ok) {
+        toast("Auf GitHub gespeichert — Preise werden in ~30 s neu berechnet.");
+      }
+    } catch (err) {
+      toast(`GitHub-Upload fehlgeschlagen: ${err.message}`);
+    }
+  };
   document.getElementById("btn-sync-github-pages").onclick = async () => {
     try {
       const data = await api("/api/export");
@@ -1682,14 +1715,77 @@ function decodeBackupHash(token) {
   return parsed;
 }
 
+const GITHUB_TOKEN_KEY = "gearradar_github_token_v1";
+const GITHUB_REPO = "tmoe555v2/gear-radar";
+const GITHUB_SAVE_PATH = "static/default-save.json";
+
+function encodeUtf8Base64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function pushBackupToGitHub(data, commitMessage = "Sync GearRadar backup", interactive = false) {
+  const token = (localStorage.getItem(GITHUB_TOKEN_KEY) || "").trim();
+  if (!token) {
+    if (interactive) {
+      toast("Bitte zuerst unten dein GitHub-Token (PAT) speichern.");
+    }
+    return false;
+  }
+  const apiUrl = `https://api.github.com/repos/${GITHUB_REPO}/contents/${GITHUB_SAVE_PATH}`;
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "Content-Type": "application/json",
+  };
+  let sha = null;
+  const getRes = await fetch(`${apiUrl}?ref=main`, { headers });
+  if (getRes.ok) {
+    const meta = await getRes.json();
+    sha = meta.sha || null;
+  } else if (getRes.status !== 404) {
+    const errBody = await getRes.json().catch(() => ({}));
+    throw new Error(errBody.message || `GitHub HTTP ${getRes.status}`);
+  }
+  const contentText = JSON.stringify(data, null, 2) + "\n";
+  const putBody = {
+    message: commitMessage,
+    content: encodeUtf8Base64(contentText),
+    branch: "main",
+  };
+  if (sha) putBody.sha = sha;
+  const putRes = await fetch(apiUrl, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify(putBody),
+  });
+  if (!putRes.ok) {
+    const errBody = await putRes.json().catch(() => ({}));
+    throw new Error(errBody.message || `GitHub HTTP ${putRes.status}`);
+  }
+  window.GearRadarDefaultSave = data;
+  return true;
+}
+
 async function importJsonPayload(data, successMessage = "Backup erfolgreich importiert!") {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error("Backup muss ein JSON-Objekt sein.");
   }
   await api("/api/import", { method: "POST", body: JSON.stringify(data) });
   state.sim.monthly_savings = null;
-  toast(successMessage);
   await loadDashboard();
+  try {
+    const exported = await api("/api/export");
+    const pushed = await pushBackupToGitHub(exported, "Sync GearRadar backup on JSON import", false);
+    toast(pushed ? "Importiert & auf GitHub gespeichert — Preise werden in ~30 s aktualisiert!" : successMessage);
+  } catch (err) {
+    toast(`${successMessage} (GitHub-Sync fehlgeschlagen: ${err.message})`);
+  }
 }
 
 async function tryImportFromHash() {
@@ -1715,11 +1811,12 @@ async function tryImportFromHash() {
   }
 }
 
-async function loadTradeinCache() {
+async function loadStaticCaches() {
   try {
-    const [sellRes, buyRes] = await Promise.all([
+    const [sellRes, buyRes, saveRes] = await Promise.all([
       fetch("./tradein-prices.json", { cache: "no-store" }),
       fetch("./buy-prices.json", { cache: "no-store" }),
+      fetch("./default-save.json", { cache: "no-store" }),
     ]);
     if (sellRes.ok) {
       const data = await sellRes.json();
@@ -1729,11 +1826,15 @@ async function loadTradeinCache() {
       const data = await buyRes.json();
       if (data && typeof data === "object") window.GearRadarBuyCache = data;
     }
+    if (saveRes.ok) {
+      const data = await saveRes.json();
+      if (data && typeof data === "object") window.GearRadarDefaultSave = data;
+    }
   } catch (_) {}
 }
 
 initEvents();
 tryImportFromHash()
-  .then(() => loadTradeinCache())
+  .then(() => loadStaticCaches())
   .then(() => loadDashboard())
   .catch((err) => toast(`Fehler beim Laden: ${err.message}`));
