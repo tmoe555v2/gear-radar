@@ -27,7 +27,9 @@ from analysis import (  # noqa: E402
 from db import clear_all_data, get_connection, get_settings, init_db  # noqa: E402
 from monitor import (  # noqa: E402
     build_platform_links,
+    extract_calumet_items,
     extract_rebuy_docs,
+    match_calumet_offers,
     match_rebuy_doc,
     parse_ebay_sold_text,
     parse_feed_payload,
@@ -549,6 +551,53 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertEqual(by_id[6]["tradein_best_portal"], "Rebuy")
         self.assertFalse(by_id[7]["tradein_is_scraped"])
         self.assertEqual(by_id[7]["tradein_net"], 325.0)
+
+    def test_calumet_jsonld_extraction_and_buy_price_lookup(self) -> None:
+        sample_calumet = '''
+        <script type="application/ld+json">
+        {
+          "@type": "ItemList",
+          "itemListElement": [
+            {"@type":"ListItem","item":{"@type":"Product","name":"Sony Alpha 7S III","url":"/product/sony-alpha-7s-iii","offers":{"price":4199,"availability":"https://schema.org/InStock"}}},
+            {"@type":"ListItem","item":{"@type":"Product","name":"Sony Alpha 7S III gebraucht","url":"/product/sony-alpha-7s-iii/gebraucht","offers":{"price":2409,"availability":"https://schema.org/InStock"}}},
+            {"@type":"ListItem","item":{"@type":"Product","name":"Sigma 24-70mm F2.8 DG DN Art für Sony E-Mount gebraucht","url":"/product/sigma-24-70/gebraucht","offers":{"price":619,"availability":"https://schema.org/InStock"}}},
+            {"@type":"ListItem","item":{"@type":"Product","name":"Sigma 24-70mm F2.8 DG DN II Art für Sony E-Mount gebraucht","url":"/product/sigma-24-70-ii/gebraucht","offers":{"price":1099,"availability":"https://schema.org/InStock"}}}
+          ]
+        }
+        </script>
+        '''
+        cal_items = extract_calumet_items(sample_calumet)
+        self.assertEqual(len(cal_items), 4)
+        matched_a7s = match_calumet_offers("Sony Alpha 7 S3", cal_items)
+        self.assertEqual(matched_a7s["used_offer"]["price"], 2409.0)
+        self.assertEqual(matched_a7s["new_offer"]["price"], 4199.0)
+
+        matched_sigma = match_calumet_offers("Sigma 24-70mm F2.8 DG DN Art", cal_items)
+        self.assertEqual(matched_sigma["used_offer"]["price"], 619.0)
+
+        buy_cache = {
+            "items": {
+                "sony alpha 7 s3": {
+                    "name": "Sony Alpha 7 S3",
+                    "used_offers": [{"portal": "Calumet Gebraucht", "price": 2409.0, "url": "https://www.calumet.de/product/sony-alpha-7s-iii/gebraucht"}],
+                    "new_price": 4199.0,
+                    "new_portal": "Calumet",
+                    "new_url": "https://www.calumet.de/product/sony-alpha-7s-iii",
+                }
+            }
+        }
+        inv_res = analyze_inventory([], {"current_budget": 0, "monthly_savings": 100, "safety_buffer": 0}, tradein_cache={"items": {}})
+        wish_res = analyze_wishlist(
+            [{"id": 5, "name": "Sony Alpha 7 S3", "priority": 1, "target_price": 2000.0, "market_avg_price": 0.0, "new_price": 0.0, "status": "aktiv"}],
+            inv_res,
+            {"current_budget": 0, "monthly_savings": 100, "safety_buffer": 0},
+            buy_cache=buy_cache,
+        )
+        w5 = wish_res["items"][0]
+        self.assertTrue(w5["buy_is_scraped"])
+        self.assertEqual(w5["market_avg_price"], 2409.0)
+        self.assertEqual(w5["new_price"], 4199.0)
+        self.assertGreater(w5["savings_vs_new_pct"], 50.0)
 
 
 if __name__ == "__main__":

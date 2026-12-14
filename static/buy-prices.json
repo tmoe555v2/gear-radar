@@ -1,0 +1,57 @@
+{
+  "updated_at": "2026-12-14T13:45:59",
+  "sources": [
+    "Calumet",
+    "Rebuy"
+  ],
+  "items": {
+    "sony alpha 7 s3": {
+      "name": "Sony Alpha 7 S3",
+      "used_offers": [
+        {
+          "portal": "Calumet Gebraucht",
+          "price": 2409.0,
+          "title": "Sony Alpha 7S III gebraucht",
+          "url": "https://www.calumet.de/product/sony-alpha-7s-iii/gebraucht",
+          "in_stock": true
+        }
+      ],
+      "best_used_price": 2409.0,
+      "best_used_portal": "Calumet Gebraucht",
+      "avg_used_price": 2409.0,
+      "new_price": 4199.0,
+      "new_portal": "Calumet",
+      "new_url": "https://www.calumet.de/product/sony-alpha-7s-iii"
+    },
+    "sigma 24-70mm f2.8 dg dn art": {
+      "name": "Sigma 24-70mm F2.8 DG DN Art",
+      "used_offers": [
+        {
+          "portal": "Calumet Gebraucht",
+          "price": 619.0,
+          "title": "Sigma 24-70mm F2.8 DG DN Art für Sony E-Mount gebraucht",
+          "url": "https://www.calumet.de/product/sigma-24-70mm-f2-8-dg-dn-art-fuer-sony-e-mount/gebraucht",
+          "in_stock": true
+        },
+        {
+          "portal": "Rebuy",
+          "price": 700.99,
+          "conditions": {
+            "Wie neu": 756.99,
+            "Sehr gut": 700.99,
+            "Gut": 658.99,
+            "Stark gebraucht": 609.99
+          },
+          "title": "Sigma A 24-70 mm F2.8 DG DN 82 mm Filtergewinde (Sony E-mount Anschluss) schwarz",
+          "url": "https://www.rebuy.de/verkaufen/suche?query=Sigma%2024-70mm%20F2.8%20DG%20DN%20Art"
+        }
+      ],
+      "best_used_price": 619.0,
+      "best_used_portal": "Calumet Gebraucht",
+      "avg_used_price": 660.0,
+      "new_price": 0.0,
+      "new_portal": "",
+      "new_url": ""
+    }
+  }
+}

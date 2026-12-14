@@ -727,20 +727,24 @@ def extract_rebuy_docs(html: str) -> list[dict[str, Any]]:
     return docs if isinstance(docs, list) else []
 
 
-def match_rebuy_doc(raw_query: str, docs: list[dict[str, Any]]) -> dict[str, Any] | None:
+def match_rebuy_doc(
+    raw_query: str,
+    docs: list[dict[str, Any]],
+    price_field: str = "purchasePrice",
+) -> dict[str, Any] | None:
     """Find the best matching Rebuy product doc while rejecting mount mismatches and accessories."""
     if not docs:
         return None
-    norm_q = normalize_rebuy_query(raw_query).lower()
+    norm_q = re.sub(r"(\d)\s*mm\b", r"\1mm", normalize_rebuy_query(raw_query).lower())
     raw_low = str(raw_query or "").lower().replace("–", "-").replace("—", "-")
     query_mounts = _detect_mounts(raw_low)
-    # Remove stop tokens to isolate model / focal length tokens
-    stop_tokens = {"fujifilm", "fujinon", "sigma", "sony", "canon", "nikon", "tamron", "mount", "mm", "wr", "dn", "dc", "dg", "art"}
+    stop_tokens = {"fujifilm", "fujinon", "sigma", "sony", "canon", "nikon", "tamron", "mount", "mm", "wr", "art", "dc", "dg"}
     q_tokens = [
         t for t in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)?", norm_q)
         if len(t) >= 2 and t not in stop_tokens and not re.fullmatch(r"f\d+(?:\.\d+)?", t)
     ]
     wants_silver = "silber" in raw_low or "silver" in raw_low
+    wants_gen2 = bool(re.search(r"\b(?:ii|mark\s*2|g2)\b", raw_low))
 
     best_doc: dict[str, Any] | None = None
     best_score = -1.0
@@ -751,17 +755,15 @@ def match_rebuy_doc(raw_query: str, docs: list[dict[str, Any]]) -> dict[str, Any
         title = str(doc.get("name") or "").strip()
         if not title:
             continue
-        t_low = title.lower().replace("–", "-").replace("—", "-")
+        t_low = re.sub(r"(\d)\s*mm\b", r"\1mm", title.lower().replace("–", "-").replace("—", "-"))
 
         if any(kw in t_low for kw in _REBUY_NON_GEAR_KEYWORDS) and not any(kw in raw_low for kw in _REBUY_NON_GEAR_KEYWORDS):
             continue
 
         doc_mounts = _detect_mounts(t_low)
         if query_mounts and doc_mounts and not (query_mounts & doc_mounts):
-            # Explicit mount conflict (e.g. Fujifilm X mount requested, Sony E-mount returned)
             continue
 
-        # Must match core numeric/model tokens (e.g. x-t3, 18-50, 23)
         missing_core = [t for t in q_tokens if t not in t_low and t.replace("-", "") not in t_low.replace("-", "")]
         if missing_core:
             continue
@@ -769,14 +771,19 @@ def match_rebuy_doc(raw_query: str, docs: list[dict[str, Any]]) -> dict[str, Any
         score = 100.0
         if query_mounts and (query_mounts & doc_mounts):
             score += 20.0
+        elif not query_mounts and "sony" in doc_mounts:
+            score += 10.0
+        has_gen2 = bool(re.search(r"\b(?:ii|mark\s*2|g2)\b", t_low))
+        if has_gen2 != wants_gen2:
+            score -= 30.0
         if "schwarz" in t_low and not wants_silver:
             score += 5.0
         elif "silber" in t_low and wants_silver:
             score += 5.0
 
         variants = doc.get("variants") or []
-        has_purchase = any((v.get("purchasePrice") or 0) > 0 for v in variants if isinstance(v, dict))
-        if not has_purchase:
+        has_price = any((v.get(price_field) or 0) > 0 for v in variants if isinstance(v, dict))
+        if not has_price:
             continue
 
         if score > best_score:
@@ -836,4 +843,215 @@ def fetch_rebuy_tradein(query: str, timeout: int = 10) -> dict[str, Any] | None:
         "url": url,
         "conditions": conditions,
         "sell_prices": sell_prices,
+    }
+
+
+def _fetch_html(url: str, timeout: int = 10) -> str:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Accept-Language": "de-DE,de;q=0.9,en;q=0.8",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+
+def normalize_calumet_query(query: str) -> str:
+    """Normalize shorthand camera names (e.g. Sony Alpha 7 S3 -> Sony A7S III) for Calumet search."""
+    s = str(query or "").replace("–", "-").replace("—", "-")
+    s = re.sub(r"\([^)]*\)", " ", s)
+    s = re.sub(r"(?i)\balpha\s*7\s*s\s*3\b|\ba7s\s*3\b", "A7S III", s)
+    s = re.sub(r"(?i)\balpha\s*7\s*s\s*2\b|\ba7s\s*2\b", "A7S II", s)
+    s = re.sub(r"(?i)\balpha\s*7\s*r\s*5\b|\ba7r\s*5\b", "A7R V", s)
+    s = re.sub(r"(?i)\balpha\s*7\s*r\s*4\b|\ba7r\s*4\b", "A7R IV", s)
+    s = re.sub(r"(?i)\balpha\s*7\s*m?4\b|\ba7\s*4\b", "A7 IV", s)
+    s = re.sub(r"(?i)\balpha\s*7\s*m?3\b|\ba7\s*3\b", "A7 III", s)
+    s = re.sub(r"\bxt(\d+)\b", r"X-T\1", s, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def extract_calumet_items(html: str) -> list[dict[str, Any]]:
+    """Parse schema.org ItemList JSON-LD blocks from a Calumet search page."""
+    items: list[dict[str, Any]] = []
+    for block in re.findall(r'<script[^>]+type="application/ld\+json"[^>]*>(.*?)</script>', html, re.DOTALL):
+        try:
+            data = json.loads(block)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("@type") != "ItemList":
+            continue
+        for el in data.get("itemListElement") or []:
+            it = (el or {}).get("item") if isinstance(el, dict) else None
+            if not isinstance(it, dict):
+                continue
+            offers = it.get("offers") or {}
+            try:
+                price = round(float(offers.get("price") or 0), 2)
+            except (TypeError, ValueError):
+                price = 0.0
+            raw_url = str(it.get("url") or "")
+            full_url = f"https://www.calumet.de{raw_url}" if raw_url.startswith("/") else raw_url
+            name = str(it.get("name") or "").strip()
+            avail = str(offers.get("availability") or "")
+            is_used = "gebraucht" in name.lower() or "/gebraucht" in raw_url.lower()
+            if name and price > 0:
+                items.append(
+                    {
+                        "name": name,
+                        "url": full_url,
+                        "price": price,
+                        "in_stock": "InStock" in avail or not avail,
+                        "is_used": is_used,
+                    }
+                )
+    return items
+
+
+def _calumet_canonical(text: str) -> str:
+    s = str(text or "").lower().replace("–", "-").replace("—", "-")
+    s = re.sub(r"\balpha\s*7\s*s\s*(?:iii|3)\b|\ba7s\s*(?:iii|3)\b", "a7s iii", s)
+    s = re.sub(r"\balpha\s*7\s*r\s*(?:v|5)\b|\ba7r\s*(?:v|5)\b", "a7r v", s)
+    s = re.sub(r"\balpha\s*7\s*r\s*(?:iv|4)\b|\ba7r\s*(?:iv|4)\b", "a7r iv", s)
+    s = re.sub(r"\balpha\s*7\s*(?:iv|m4|4)\b|\ba7\s*(?:iv|4)\b", "a7 iv", s)
+    s = re.sub(r"\balpha\s*7\s*(?:iii|m3|3)\b|\ba7\s*(?:iii|3)\b", "a7 iii", s)
+    return s
+
+
+def match_calumet_offers(raw_query: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Select best matching Calumet used and new offers for a wishlist gear query."""
+    q_can = _calumet_canonical(raw_query)
+    query_mounts = _detect_mounts(q_can)
+    wants_gen2 = bool(re.search(r"\b(?:ii|mark\s*2|g2)\b", q_can))
+    stop_tokens = {"sony", "fujifilm", "canon", "nikon", "sigma", "tamron", "mount", "mm", "art", "dg", "dn", "wr", "gebraucht"}
+    q_tokens = [
+        t for t in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)?", q_can)
+        if len(t) >= 2 and t not in stop_tokens and not re.fullmatch(r"f\d+(?:\.\d+)?", t)
+    ]
+
+    used_candidates: list[tuple[float, dict[str, Any]]] = []
+    new_candidates: list[tuple[float, dict[str, Any]]] = []
+
+    for it in items:
+        t_can = _calumet_canonical(it.get("name") or "")
+        if any(kw in t_can for kw in _REBUY_NON_GEAR_KEYWORDS) and not any(kw in q_can for kw in _REBUY_NON_GEAR_KEYWORDS):
+            continue
+        if any(acc in t_can for acc in ("rig", "cage", "tilta", "smallrig", "kit mit")) and "rig" not in q_can and "cage" not in q_can:
+            continue
+
+        doc_mounts = _detect_mounts(t_can)
+        if query_mounts and doc_mounts and not (query_mounts & doc_mounts):
+            continue
+
+        missing = [t for t in q_tokens if t not in t_can and t.replace("-", "") not in t_can.replace("-", "")]
+        if missing:
+            continue
+
+        has_gen2 = bool(re.search(r"\b(?:ii|mark\s*2|g2)\b", t_can))
+        if has_gen2 != wants_gen2:
+            continue
+
+        score = 100.0
+        if it.get("in_stock"):
+            score += 20.0
+        if "sony" in doc_mounts and not query_mounts:
+            score += 5.0
+        score -= float(it.get("price") or 0) * 0.001
+
+        if it.get("is_used"):
+            used_candidates.append((score, it))
+        else:
+            new_candidates.append((score, it))
+
+    used_candidates.sort(key=lambda x: x[0], reverse=True)
+    new_candidates.sort(key=lambda x: x[0], reverse=True)
+    return {
+        "used_offer": used_candidates[0][1] if used_candidates else None,
+        "new_offer": new_candidates[0][1] if new_candidates else None,
+    }
+
+
+def fetch_buy_market_prices(query: str, timeout: int = 10) -> dict[str, Any] | None:
+    """Scrape live used & new prices for a wishlist item from Calumet and Rebuy."""
+    used_offers: list[dict[str, Any]] = []
+    new_price = 0.0
+    new_url = ""
+    new_portal = ""
+
+    # 1. Calumet (used + new via JSON-LD)
+    cal_q = normalize_calumet_query(query)
+    if cal_q:
+        try:
+            cal_url = f"https://www.calumet.de/search?search={urllib.parse.quote(cal_q)}"
+            cal_html = _fetch_html(cal_url, timeout=timeout)
+            cal_items = extract_calumet_items(cal_html)
+            matched = match_calumet_offers(query, cal_items)
+            if matched.get("used_offer"):
+                uo = matched["used_offer"]
+                used_offers.append(
+                    {
+                        "portal": "Calumet Gebraucht",
+                        "price": uo["price"],
+                        "title": uo["name"],
+                        "url": uo["url"],
+                        "in_stock": bool(uo.get("in_stock")),
+                    }
+                )
+            if matched.get("new_offer"):
+                no = matched["new_offer"]
+                new_price = no["price"]
+                new_url = no["url"]
+                new_portal = "Calumet"
+        except Exception:
+            pass
+
+    # 2. Rebuy (used sell_prices per condition A1-A4)
+    reb_q = normalize_rebuy_query(query)
+    if reb_q:
+        try:
+            reb_url = f"https://www.rebuy.de/verkaufen/suche?query={urllib.parse.quote(reb_q)}"
+            reb_html = _fetch_html(reb_url, timeout=timeout)
+            docs = extract_rebuy_docs(reb_html)
+            doc = match_rebuy_doc(query, docs, price_field="price")
+            if doc:
+                cond_prices: dict[str, float] = {}
+                for var in doc.get("variants") or []:
+                    if not isinstance(var, dict):
+                        continue
+                    cond = REBUY_GRADE_MAP.get(str(var.get("label") or "").upper())
+                    sell_cents = float(var.get("price") or 0)
+                    if cond and sell_cents > 0:
+                        cond_prices[cond] = round(sell_cents / 100.0, 2)
+                if cond_prices:
+                    default_p = cond_prices.get("Sehr gut") or next(iter(cond_prices.values()))
+                    used_offers.append(
+                        {
+                            "portal": "Rebuy",
+                            "price": default_p,
+                            "conditions": cond_prices,
+                            "title": str(doc.get("name") or "").strip(),
+                            "url": reb_url,
+                        }
+                    )
+        except Exception:
+            pass
+
+    if not used_offers and new_price <= 0:
+        return None
+
+    used_prices = [float(o["price"]) for o in used_offers if float(o.get("price") or 0) > 0]
+    best_used = min(used_offers, key=lambda o: float(o["price"])) if used_offers else None
+    return {
+        "name": query,
+        "used_offers": used_offers,
+        "best_used_price": best_used["price"] if best_used else 0.0,
+        "best_used_portal": best_used["portal"] if best_used else "",
+        "avg_used_price": round(statistics.mean(used_prices), 2) if used_prices else 0.0,
+        "new_price": new_price,
+        "new_portal": new_portal,
+        "new_url": new_url,
     }

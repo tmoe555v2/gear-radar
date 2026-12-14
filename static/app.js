@@ -416,7 +416,7 @@ function renderWishlist(wishlist) {
             <label>Zielpreis</label>
             <strong>${eur(w.target_price)}</strong>
             <div class="muted">
-              Markt Ø ${eur(w.market_avg_price)} · <a href="#" onclick="event.preventDefault();openEbaySoldModal('wishlist', ${w.id})" style="color:var(--cyan);">eBay-Basis</a>
+              Markt Ø ${eur(w.market_avg_price)}${w.buy_is_scraped ? ` (${esc(w.market_avg_source)})` : ""} · <a href="#" onclick="event.preventDefault();openEbaySoldModal('wishlist', ${w.id})" style="color:var(--cyan);">eBay-Basis</a>
             </div>
           </div>
           <div class="meta-cell">
@@ -440,9 +440,20 @@ function renderWishlist(wishlist) {
           </div>
         </div>
         ${
-          unlockHtml || w.notes
-            ? `<div class="item-footer"><div>${unlockHtml}</div><div class="muted">${esc(w.notes)}</div></div>`
-            : ""
+          (() => {
+            const buyChips = [
+              ...(w.buy_offers || []).map(
+                (bo) =>
+                  `<a class="platform-link" href="${esc(bo.url)}" target="_blank" rel="noopener">${esc(bo.portal)} (${eur(bo.price)}) ↗</a>`
+              ),
+              w.new_price > 0 && w.buy_new_url
+                ? `<a class="platform-link" href="${esc(w.buy_new_url)}" target="_blank" rel="noopener">${esc(w.buy_new_portal || "Neu")} Neu (${eur(w.new_price)}) ↗</a>`
+                : "",
+            ].filter(Boolean);
+            const chipsHtml = buyChips.length ? `<div class="platform-links">${buyChips.join("")}</div>` : "";
+            if (!unlockHtml && !chipsHtml && !w.notes) return "";
+            return `<div class="item-footer"><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">${unlockHtml}${chipsHtml}</div>${w.notes ? `<div class="muted">${esc(w.notes)}</div>` : ""}</div>`;
+          })()
         }
       </div>`;
     })
@@ -1740,12 +1751,17 @@ async function tryImportFromHash() {
 
 async function loadTradeinCache() {
   try {
-    const res = await fetch("./tradein-prices.json", { cache: "no-store" });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && typeof data === "object") {
-        window.GearRadarTradeinCache = data;
-      }
+    const [sellRes, buyRes] = await Promise.all([
+      fetch("./tradein-prices.json", { cache: "no-store" }),
+      fetch("./buy-prices.json", { cache: "no-store" }),
+    ]);
+    if (sellRes.ok) {
+      const data = await sellRes.json();
+      if (data && typeof data === "object") window.GearRadarTradeinCache = data;
+    }
+    if (buyRes.ok) {
+      const data = await buyRes.json();
+      if (data && typeof data === "object") window.GearRadarBuyCache = data;
     }
   } catch (_) {}
 }

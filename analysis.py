@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_TRADEIN_CACHE_PATH = Path(__file__).resolve().parent / "static" / "tradein-prices.json"
+DEFAULT_BUY_CACHE_PATH = Path(__file__).resolve().parent / "static" / "buy-prices.json"
 
 GERMAN_MONTHS = [
     "",
@@ -162,6 +163,65 @@ def load_tradein_cache(path: Path | None = None) -> dict[str, Any]:
         return data if isinstance(data, dict) else {"items": {}}
     except (OSError, json.JSONDecodeError):
         return {"items": {}}
+
+
+def load_buy_cache(path: Path | None = None) -> dict[str, Any]:
+    target = path or DEFAULT_BUY_CACHE_PATH
+    if not target.exists():
+        return {"items": {}}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {"items": {}}
+    except (OSError, json.JSONDecodeError):
+        return {"items": {}}
+
+
+def lookup_scraped_buy_prices(
+    item_name: str,
+    preferred_condition: str = "Sehr gut",
+    buy_cache: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    items = (buy_cache or {}).get("items") or {}
+    if not isinstance(items, dict) or not item_name:
+        return None
+    key = normalize_tradein_key(item_name)
+    entry = items.get(key)
+    if not entry:
+        for val in items.values():
+            if isinstance(val, dict) and normalize_tradein_key(val.get("name") or "") == key:
+                entry = val
+                break
+    if not isinstance(entry, dict):
+        return None
+
+    offers: list[dict[str, Any]] = []
+    for raw_offer in entry.get("used_offers") or []:
+        if not isinstance(raw_offer, dict):
+            continue
+        conds = raw_offer.get("conditions")
+        price = (
+            _safe_float(conds.get(preferred_condition), 0.0)
+            if isinstance(conds, dict) and preferred_condition in conds
+            else _safe_float(raw_offer.get("price"), 0.0)
+        )
+        if price > 0:
+            offers.append({**raw_offer, "price": round(price, 2)})
+
+    used_prices = [o["price"] for o in offers]
+    new_price = round(_safe_float(entry.get("new_price"), 0.0), 2)
+    if not offers and new_price <= 0:
+        return None
+
+    best_used = min(offers, key=lambda o: o["price"]) if offers else None
+    return {
+        "used_offers": offers,
+        "best_used_price": best_used["price"] if best_used else 0.0,
+        "best_used_portal": best_used["portal"] if best_used else "",
+        "avg_used_price": round(statistics.mean(used_prices), 2) if used_prices else 0.0,
+        "new_price": new_price,
+        "new_portal": str(entry.get("new_portal") or ""),
+        "new_url": str(entry.get("new_url") or ""),
+    }
 
 
 def lookup_scraped_tradein(
@@ -516,8 +576,10 @@ def analyze_wishlist(
     sim_instant_tradein: bool = False,
     listings: list[dict[str, Any]] | None = None,
     sold_comps: list[dict[str, Any]] | None = None,
+    buy_cache: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     now = now or datetime.now()
+    active_buy_cache = load_buy_cache() if buy_cache is None else buy_cache
     current_budget = _safe_float(settings.get("current_budget"))
     safety_buffer = _safe_float(settings.get("safety_buffer"))
     monthly_savings = (
@@ -581,6 +643,10 @@ def analyze_wishlist(
         target = _safe_float(w.get("target_price"))
         manual_market_avg = _safe_float(w.get("market_avg_price"), 0.0)
         new_price = _safe_float(w.get("new_price"), 0.0)
+        pref_cond = str(w.get("preferred_condition") or "Sehr gut")
+        scraped_buy = lookup_scraped_buy_prices(str(w.get("name") or ""), pref_cond, active_buy_cache)
+        if new_price <= 0 and scraped_buy and scraped_buy["new_price"] > 0:
+            new_price = scraped_buy["new_price"]
         sold_stats = (
             sold_stats_map.get(("wishlist", int(w["id"])))
             if w.get("id") is not None
@@ -605,6 +671,11 @@ def analyze_wishlist(
                     if len(obs) != 1
                     else "Auto (aus 1 Angebot)"
                 )
+            elif scraped_buy and scraped_buy["avg_used_price"] > 0:
+                market_avg = scraped_buy["avg_used_price"]
+                market_avg_is_auto = True
+                portals_lbl = " + ".join(o["portal"] for o in scraped_buy["used_offers"])
+                market_avg_source = f"{portals_lbl} Ø" if len(scraped_buy["used_offers"]) > 1 else portals_lbl
             else:
                 market_avg = target
                 market_avg_is_auto = True
@@ -671,10 +742,15 @@ def analyze_wishlist(
         analyzed_wish.append(
             {
                 **w,
+                "new_price": round(new_price, 2),
                 "manual_market_avg_price": round(manual_market_avg, 2),
                 "market_avg_price": round(market_avg, 2),
                 "market_avg_is_auto": market_avg_is_auto,
                 "market_avg_source": market_avg_source,
+                "buy_offers": scraped_buy["used_offers"] if scraped_buy else [],
+                "buy_new_url": scraped_buy["new_url"] if scraped_buy else "",
+                "buy_new_portal": scraped_buy["new_portal"] if scraped_buy else "",
+                "buy_is_scraped": bool(scraped_buy and scraped_buy["used_offers"]),
                 "ebay_sold_stats": sold_stats,
                 "linked_inventory_ids": linked_ids,
                 "linked_items_summary": [
@@ -1100,6 +1176,7 @@ def run_full_analysis(
     sim_instant_tradein: bool = False,
     sold_comps: list[dict[str, Any]] | None = None,
     tradein_cache: dict[str, Any] | None = None,
+    buy_cache: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     now = now or datetime.now()
     inv_analysis = analyze_inventory(
@@ -1120,6 +1197,7 @@ def run_full_analysis(
         sim_instant_tradein=sim_instant_tradein,
         listings=listings,
         sold_comps=sold_comps,
+        buy_cache=buy_cache,
     )
     cashflow = build_cashflow_projection(wish_analysis, settings, now=now, months=12)
     listing_analysis = analyze_listings(listings, wish_analysis, inv_analysis, settings)

@@ -601,6 +601,48 @@
     };
   }
 
+  function lookupScrapedBuyPrices(itemName, preferredCondition = "Sehr gut") {
+    const cache = global.GearRadarBuyCache;
+    const items = cache && typeof cache === "object" ? cache.items : null;
+    if (!items || !itemName) return null;
+    const key = normalizeTradeinKey(itemName);
+    let entry = items[key];
+    if (!entry) {
+      for (const val of Object.values(items)) {
+        if (val && normalizeTradeinKey(val.name || "") === key) {
+          entry = val;
+          break;
+        }
+      }
+    }
+    if (!entry || typeof entry !== "object") return null;
+
+    const offers = [];
+    for (const rawOffer of entry.used_offers || []) {
+      if (!rawOffer || typeof rawOffer !== "object") continue;
+      const conds = rawOffer.conditions;
+      const rawP =
+        conds && typeof conds === "object" && conds[preferredCondition] != null
+          ? conds[preferredCondition]
+          : rawOffer.price;
+      const price = Math.round(num(rawP, 0) * 100) / 100;
+      if (price > 0) offers.push({ ...rawOffer, price });
+    }
+    const newPrice = Math.round(num(entry.new_price, 0) * 100) / 100;
+    if (!offers.length && newPrice <= 0) return null;
+    const usedPrices = offers.map((o) => o.price);
+    const bestUsed = offers.length ? offers.reduce((a, b) => (b.price < a.price ? b : a)) : null;
+    return {
+      used_offers: offers,
+      best_used_price: bestUsed ? bestUsed.price : 0,
+      best_used_portal: bestUsed ? bestUsed.portal || "" : "",
+      avg_used_price: usedPrices.length ? Math.round(mean(usedPrices) * 100) / 100 : 0,
+      new_price: newPrice,
+      new_portal: entry.new_portal || "",
+      new_url: entry.new_url || "",
+    };
+  }
+
   function estimateTradeinForCondition(privatePrice, condition, category = "Kamera", isLegacy = false, scrapedOffer = null) {
     const portals = { MPB: 0, Calumet: 0, Rebuy: 0 };
     let bestPortal = "MPB";
@@ -911,7 +953,12 @@
     const wishItems = activeWish.map((w) => {
       const target = num(w.target_price);
       const manualMarketAvg = num(w.market_avg_price);
-      const newPrice = num(w.new_price);
+      const prefCond = w.preferred_condition || "Sehr gut";
+      const scrapedBuy = lookupScrapedBuyPrices(w.name, prefCond);
+      let newPrice = num(w.new_price);
+      if (newPrice <= 0 && scrapedBuy && scrapedBuy.new_price > 0) {
+        newPrice = scrapedBuy.new_price;
+      }
       const soldStats = soldStatsMap.get(`wishlist:${w.id}`) || { count: 0, mean: 0, median: 0, min: 0, max: 0 };
 
       let marketAvg = target;
@@ -929,6 +976,10 @@
         if (obs && obs.length) {
           marketAvg = Math.round(mean(obs) * 100) / 100;
           marketAvgSource = obs.length === 1 ? "Auto (aus 1 Angebot)" : `Auto (Ø aus ${obs.length} Angeboten)`;
+        } else if (scrapedBuy && scrapedBuy.avg_used_price > 0) {
+          marketAvg = scrapedBuy.avg_used_price;
+          const lbl = scrapedBuy.used_offers.map((o) => o.portal).join(" + ");
+          marketAvgSource = scrapedBuy.used_offers.length > 1 ? `${lbl} Ø` : lbl;
         }
       }
 
@@ -966,10 +1017,15 @@
 
       return {
         ...w,
+        new_price: Math.round(newPrice * 100) / 100,
         manual_market_avg_price: Math.round(manualMarketAvg * 100) / 100,
         market_avg_price: Math.round(marketAvg * 100) / 100,
         market_avg_is_auto: marketAvgIsAuto,
         market_avg_source: marketAvgSource,
+        buy_offers: scrapedBuy ? scrapedBuy.used_offers : [],
+        buy_new_url: scrapedBuy ? scrapedBuy.new_url : "",
+        buy_new_portal: scrapedBuy ? scrapedBuy.new_portal : "",
+        buy_is_scraped: Boolean(scrapedBuy && scrapedBuy.used_offers.length),
         ebay_sold_stats: soldStats,
         ebay_sold_url: buildEbaySoldUrl(w.name),
         linked_inventory_ids: linkedIds,
