@@ -101,7 +101,6 @@ function renderAll() {
   alertBadge.textContent = String(d.unread_alerts || 0);
   alertBadge.classList.toggle("hidden", !d.unread_alerts);
 
-  renderKpis(d);
   renderDashboardScenario(d);
   renderTopDealsPreview(d.listings);
   renderWishlist(d.wishlist);
@@ -111,64 +110,6 @@ function renderAll() {
   renderPriceHistorySelector(d.wishlist, d.price_history);
   renderListings(d.listings);
   renderSettingsForm(d.settings);
-}
-
-function renderKpis(d) {
-  const b = d.budget;
-  const firstWish = d.wishlist[0];
-  const topListing = d.listings.find((l) => l.verdict_code !== "ARCHIVED");
-
-  const nextMilestoneVal = firstWish
-    ? firstWish.affordable_now
-      ? "Sofort kaufbar!"
-      : firstWish.sequential_date
-    : "Keine Ziele";
-
-  const nextMilestoneSub = firstWish
-    ? `${esc(firstWish.name)} (${eur(firstWish.target_price)}) · ${
-        firstWish.linked_net > 0 ? `Aufpreis ${eur(firstWish.net_upgrade_cost)}` : "Ohne Gegenverkauf"
-      }`
-    : "Lege ein Wunsch-Gear an";
-
-  const kpis = [
-    {
-      label: "Freies Budget",
-      value: eur(b.spendable_now),
-      sub: `Cash ${eur(b.current_budget)} · Puffer ${eur(b.safety_buffer)}`,
-      accent: "var(--green)",
-    },
-    {
-      label: "Verkaufs-Pipeline",
-      value: eur(b.pipeline_total),
-      sub: `Inseriert ${eur(b.pipeline_listed_net)} · Geplant ${eur(b.pipeline_planned_net)}`,
-      accent: "var(--cyan)",
-    },
-    {
-      label: "Nächster Kauf",
-      value: nextMilestoneVal,
-      sub: nextMilestoneSub,
-      accent: "var(--amber)",
-    },
-    {
-      label: "Top-Treffer",
-      value: topListing ? `${topListing.deal_score}/100` : "–",
-      sub: topListing
-        ? `${esc(topListing.title.slice(0, 38))}… (${eur(topListing.total_price)})`
-        : "Keine Angebote",
-      accent: "var(--indigo)",
-    },
-  ];
-
-  document.getElementById("kpi-grid").innerHTML = kpis
-    .map(
-      (k) => `
-      <div class="kpi-card">
-        <div class="kpi-label">${k.label}</div>
-        <div class="kpi-value" style="color:${k.accent}">${k.value}</div>
-        <div class="kpi-sub">${k.sub}</div>
-      </div>`
-    )
-    .join("");
 }
 
 function getBuiltInScenarios() {
